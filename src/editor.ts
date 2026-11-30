@@ -21,12 +21,19 @@ export class Editor implements EditorPort {
   const instructions=RULE+' '+AUTHOR_VOICE+' Правила оформления: обращайтесь к читателю только на «вы»: «соберите», «используйте», «подготовьте». Ровно один эмодзи на весь пост, в заголовке. GigaChat API отвечает; Gradio создаёт; Supabase хранит и принимает; Render размещает — единственное число. LangGraph и LangChain организуют — множественное число. '+(ending.conclusion?'По явной просьбе автора добавьте короткий вывод без метки «Вывод:». ':'Не добавляйте заключительный абзац, резюме, лозунг, призыв или общую фразу об экономии времени и ресурсов. ')+(ending.question?'По явной просьбе автора добавьте вопрос без метки «Вопрос:». ':'Не добавляйте вопрос аудитории. ')+' От 40 до 700 символов со всеми пробелами, желательно 450–600. Верни ТОЛЬКО сам пост, без JSON, служебных полей, комментариев и поисковых запросов для иллюстрации.';
   const source=items.map(i=>i.text).join('\n');
   let text=formatPost(plainText(await gigaText(instructions,payload)),source,revision,ending);
-  const valid=(value:string)=>value.length>=40&&value.length<=700&&!/^\s*[\[{]/.test(value)&&!informalReaderAddress(value)&&hasAuthorVoice(value)&&!instructionLeak(value);
-  if(!valid(text))text=formatPost(plainText(await gigaText(instructions+' Перепиши предыдущую версию до 550 символов от моего первого лица, сохрани существенные факты и оговорки. Избегай обезличенной рекламы. Убери служебные вставки и не выдумывай биографические факты.',{...payload,previousAttempt:text})),source,revision,ending);
+  const valid=(value:string)=>value.length>=40&&value.length<=700&&!/^\s*[\[{]/.test(value)&&!informalReaderAddress(value)&&!instructionLeak(value);
+  // Voice is an editorial preference, not proof of quality or factual grounding.
+  // One bounded polish may improve it, but a heuristic miss must not discard usable text.
+  if(!valid(text)||!hasAuthorVoice(text)){
+   const previous=text;
+   try{
+    const polished=formatPost(plainText(await gigaText(instructions+' Перепиши предыдущую версию до 550 символов от моего первого лица, сохрани существенные факты и оговорки. Подача — моё наблюдение, подход или план; не вставляй механически слово «я» и не превращай идею в уже совершённое действие. Избегай обезличенной рекламы. Убери служебные вставки и не выдумывай биографические факты.',{...payload,previousAttempt:previous})),source,revision,ending);
+    text=valid(previous)&&!valid(polished)?previous:polished;
+   }catch(error){if(!valid(previous))throw error;text=previous;}
+  }
   const assertText=()=>{
    if(informalReaderAddress(text))throw new ServiceError('EDITOR_STYLE_INVALID','Редактор не соблюл обращение на «вы». Исходные материалы сохранены.',{task:'editor_text',reason:'reader_register',issues:[{path:'text',code:'informal_address'}]});
    if(instructionLeak(text))throw new ServiceError('EDITOR_INSTRUCTION_LEAK','В черновик попала служебная формулировка. Материалы сохранены.',{task:'editor_text',reason:'instruction_leak',issues:[{path:'text',code:'instruction_leak'}]});
-   if(text.length>=40&&text.length<=700&&!/^\s*[\[{]/.test(text)&&!hasAuthorVoice(text))throw new ServiceError('EDITOR_VOICE_INVALID','Редактор не выдержал личный голос канала. Материалы сохранены.',{task:'editor_text',reason:'author_voice',issues:[{path:'text',code:'missing_author_voice'}]});
    if(!valid(text))throw new ServiceError('EDITOR_TEXT_INVALID','Редактор не уложился в формат короткого поста. Материалы сохранены; можно собрать пост заново.',{task:'editor_text',reason:'text_constraints',issues:[{path:'text',code:text.length>700?'too_long':text.length<40?'too_short':'unexpected_container'}]});
   };
   assertText();
@@ -38,6 +45,7 @@ export class Editor implements EditorPort {
   }
   const factIssues=(check.unsupportedClaims??[]).slice(0,3).map(s=>s.replace(/[\r\n\x00-\x1f]+/g,' ').slice(0,300));
   if(!check.grounded)throw new ServiceError('POST_UNGROUNDED','После исправления в тексте остались неподтверждённые утверждения. Материалы сохранены; уточните в них ваш личный опыт, сроки или результаты и соберите пост заново.'+(factIssues.length?'\nПроверка отметила: '+factIssues.join('; '):''),{task:'editor_facts',reason:'ungrounded_after_rewrite',issues:[{path:'text',code:'unsupported_claims'}],factIssues});
+  if(!hasAuthorVoice(text))notes.push('Проверьте авторскую подачу перед публикацией. При необходимости нажмите «Внести правку».');
   let photo:Photo|undefined=draft.suppressPhoto?undefined:draft.photo??(providedPhoto?{value:providedPhoto}:undefined);let imageQueryFailed=false;
   // Legacy images needing attribution are replaced, not silently stripped of credit.
   if(photo&&attributionRequired(photo))photo=undefined;

@@ -8,3 +8,4 @@ it('detects the reported instruction leak without forbidding quoted discussion o
 it('sets the author persona without authorizing fabricated experience or results',()=>{
  expect(AUTHOR_VOICE).toContain('Светлана, продакт-менеджер');expect(AUTHOR_VOICE).toContain('только при подтверждении в исходниках');expect(AUTHOR_VOICE).toContain('Пересланная чужая история');
 });
+it.each(['Возвращаюсь к идее портфолио.','Использую этот подход как отправную точку.','Готовлю структуру следующего поста.','Решила начать со структуры.'])('recognizes more natural personal phrasing: %s',text=>expect(hasAuthorVoice(text)).toBe(true));

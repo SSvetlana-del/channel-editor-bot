@@ -65,9 +65,9 @@ it('rewrites an impersonal advertisement into the author voice in the existing b
  vi.mocked(gigaText).mockReset().mockResolvedValueOnce('Сайт с Codex\n\nCodex предлагает простой способ создать профессиональное портфолио. Вам понадобятся инструменты.').mockResolvedValueOnce('Мой подход к портфолио\n\nДелюсь набором инструментов и тем, какую задачу решает каждый из них.');
  const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);expect(result.text).toContain('Делюсь');expect(gigaText).toHaveBeenCalledTimes(2);expect(vi.mocked(gigaText).mock.calls[0]?.[0]).toContain('Светлана, продакт-менеджер');
 });
-it('does not publish a repeatedly impersonal result as a successful personal draft',async()=>{
+it('returns a fact-checked preview with a private voice reminder when a bounded polish is still impersonal',async()=>{
  vi.mocked(gigaText).mockResolvedValue('Портфолио с Codex\n\nCodex предлагает удобный способ создания сайтов. Вам понадобятся следующие инструменты.');
- await expect(new Editor().build(draft,DEFAULT_STYLE)).rejects.toMatchObject({code:'EDITOR_VOICE_INVALID'});expect(gigaText).toHaveBeenCalledTimes(2);expect(gigaJSON).not.toHaveBeenCalled();
+ const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);expect(result.text).toContain('Портфолио с Codex');expect(result.notes.join(' ')).toContain('Проверьте авторскую подачу');expect(result.text).not.toContain('Проверьте авторскую подачу');expect(gigaText).toHaveBeenCalledTimes(2);expect(gigaJSON).toHaveBeenCalledTimes(1);
 });
 it('removes the leaked closing instruction before checking the first-person draft',async()=>{
  vi.mocked(gigaText).mockResolvedValue('Мой подход к портфолио\n\nДелюсь ролью каждого инструмента в этом подходе.\n\nПоследний содержательный пункт: используйте современные технологии!');
@@ -90,8 +90,29 @@ it('keeps publication blocked if the corrected text still has unsupported claims
  await expect(new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE)).rejects.toMatchObject({code:'POST_UNGROUNDED',diagnostics:{task:'editor_facts',reason:'ungrounded_after_rewrite',factIssues:['Неподтверждённый опыт']}});
  expect(gigaJSON).toHaveBeenCalledTimes(2);expect(gigaText).toHaveBeenCalledTimes(2);expect(illustration).not.toHaveBeenCalled();
 });
-it('validates author voice after a factual repair as well as before it',async()=>{
- vi.mocked(gigaJSON).mockReset().mockResolvedValue({grounded:false,unsupportedClaims:['Ошибка']});
+it('rechecks facts after a repair with no voice marker instead of stopping at a voice heuristic',async()=>{
+ vi.mocked(gigaJSON).mockReset().mockResolvedValueOnce({grounded:false,unsupportedClaims:['Ошибка']}).mockResolvedValueOnce({grounded:true,unsupportedClaims:[]});
  vi.mocked(gigaText).mockReset().mockResolvedValueOnce(text).mockResolvedValueOnce('Портфолио с Codex\n\nCodex предлагает удобный способ создания сайтов. Вам понадобятся инструменты.');
- await expect(new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE)).rejects.toMatchObject({code:'EDITOR_VOICE_INVALID'});expect(gigaJSON).toHaveBeenCalledTimes(1);
+ const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);expect(result.text).toContain('Портфолио с Codex');expect(result.notes.join(' ')).toContain('Проверьте авторскую подачу');expect(gigaJSON).toHaveBeenCalledTimes(2);
+});
+it('accepts natural author phrasing outside the original short list of verbs',async()=>{
+ const natural='Сайт-портфолио с Codex\n\nВозвращаюсь к идее сайта: сначала готовлю материалы и структуру, затем выбираю инструменты под задачу.';
+ vi.mocked(gigaText).mockResolvedValue(natural);const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);
+ expect(result.text).toContain('Возвращаюсь к идее');expect(gigaText).toHaveBeenCalledTimes(1);expect(gigaJSON).toHaveBeenCalledTimes(1);
+});
+it('preserves usable text when an optional voice polish times out and still checks its facts',async()=>{
+ const original='Структура портфолио\n\nНачать можно с задачи проекта, затем показать решение, инструменты и подтверждённый результат.';
+ vi.mocked(gigaText).mockReset().mockResolvedValueOnce(original).mockRejectedValueOnce(Error('Timeout'));
+ const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);
+ expect(result.text).toContain('Начать можно с задачи');expect(gigaJSON).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({text:result.text}),expect.anything());
+});
+it('rejects unsafe claims even when the draft has no recognized author voice marker',async()=>{
+ vi.mocked(gigaText).mockResolvedValue('Портфолио с Codex\n\nЭтот инструмент гарантирует десять приглашений на собеседование после публикации сайта.');
+ vi.mocked(gigaJSON).mockReset().mockResolvedValue({grounded:false,unsupportedClaims:['Гарантия приглашений не подтверждена']});
+ await expect(new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE)).rejects.toMatchObject({code:'POST_UNGROUNDED'});expect(gigaJSON).toHaveBeenCalledTimes(2);
+});
+it('keeps the usable original when a voice polish breaks the required output format',async()=>{
+ const original='Подготовка портфолио\n\nНачать можно с описания задач проекта, структуры сайта и списка материалов.';
+ vi.mocked(gigaText).mockReset().mockResolvedValueOnce(original).mockResolvedValueOnce('x'.repeat(900));
+ const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);expect(result.text).toContain('Начать можно');expect(result.text.length).toBeLessThan(701);expect(gigaJSON).toHaveBeenCalledTimes(1);
 });
