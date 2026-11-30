@@ -60,14 +60,14 @@ export async function enrich(items:SourceItem[]){
 export async function illustration(query:string):Promise<Photo|undefined>{
  if(!query.trim())return;
  try{
-  const url='https://commons.wikimedia.org/w/api.php?'+new URLSearchParams({action:'query',format:'json',generator:'search',gsrsearch:query,gsrnamespace:'6',gsrlimit:'5',prop:'imageinfo',iiprop:'url|mime|extmetadata',iiurlwidth:'1200'});
+  const url='https://commons.wikimedia.org/w/api.php?'+new URLSearchParams({action:'query',format:'json',generator:'search',gsrsearch:query,gsrnamespace:'6',gsrlimit:'10',prop:'imageinfo',iiprop:'url|mime|extmetadata',iiurlwidth:'1200'});
   const deadline=Date.now()+18000;
   const r=await fetch(url,{signal:AbortSignal.timeout(8000),dispatcher,headers:{'User-Agent':USER_AGENT}});if(!r.ok)return;
   const data=await r.json() as {query?:{pages?:Record<string,{pageid?:number;index?:number;imageinfo?:{thumburl?:string;url?:string;descriptionurl?:string;mime?:string;extmetadata?:Record<string,{value?:string}>}[]}>}};
   let attempts=0;
   for(const p of Object.values(data.query?.pages??{}).sort((a,b)=>(a.index??99)-(b.index??99))){
    const i=p.imageinfo?.[0],m=i?.extmetadata;if(!i||!['image/jpeg','image/png'].includes(i.mime??''))continue;
-   const license=load(m?.LicenseShortName?.value??'').text().trim();if(!/^(?:CC0(?:\s|$)|CC BY(?:-SA)?(?:\s|$)|Public domain$)/i.test(license))continue;
+   const license=load(m?.LicenseShortName?.value??'').text().trim();if(!/^(?:CC0(?:\s+1\.0)?|Public domain)$/i.test(license))continue;
    const image=new URL(i.thumburl??i.url??'https://invalid/'),source=new URL(i.descriptionurl??'https://invalid/');
    if(image.protocol!=='https:'||!IMAGE_HOSTS.has(image.hostname)||source.protocol!=='https:'||source.hostname!=='commons.wikimedia.org')continue;
    for(const param of ['utm_source','utm_campaign','utm_content'])image.searchParams.delete(param);
@@ -76,7 +76,7 @@ export async function illustration(query:string):Promise<Photo|undefined>{
    const credit=`Иллюстрация: ${author} · ${license}\n${sourceLink}`;if(credit.length>300)continue;
    if(attempts++>=2||deadline-Date.now()<500)break;
    try{await downloadPhoto(image.href,Math.min(10000,deadline-Date.now()));}catch{continue;}
-   return {value:image.href,credit};
+   return {value:image.href,credit,attributionOptional:true};
   }
  }catch{/* The draft can be reviewed and published as text. */}
 }

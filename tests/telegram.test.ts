@@ -41,3 +41,7 @@ it('uploads downloaded Wikimedia bytes and includes bold caption entities plus a
  const text='💻 Портфолио с Codex\n\nТекст поста.';await new Telegram('123:fake').publish(-1001234567,text,{value:'https://thumb.wikimedia.org/photo.jpg',credit:'Author · CC BY 4.0'});
  const body=f.fetch.mock.calls[0]![1].body as FormData;expect(body.get('photo')).toBeInstanceOf(Blob);expect(body.get('caption')).toContain('CC BY 4.0');expect(JSON.parse(String(body.get('caption_entities')))).toEqual([{type:'bold',offset:0,length:text.split('\n')[0]!.length}]);expect(f.fetch.mock.calls[0]![1].headers).toBeUndefined();
 });
+it('omits source and illustration text from the actual caption for CC0 photos, including legacy drafts',async()=>{
+ f.fetch.mockResolvedValueOnce(ok({message_id:1}));await new Telegram('123:fake').publish(-1001234567,'💻 Портфолио\n\nТекст поста.',{value:'photo-file-id',credit:'Иллюстрация: freddie marriage · CC0\nhttps://commons.wikimedia.org/?curid=61739578'});
+ const body=JSON.parse(f.fetch.mock.calls[0]![1].body);expect(body.caption).toBe('💻 Портфолио\n\nТекст поста.');expect(body.caption).not.toContain('commons.wikimedia');
+});

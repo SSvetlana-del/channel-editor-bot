@@ -7,6 +7,31 @@ export function topicImageQuery(text:string):string|undefined{
  if(/команд|планир|продакт|product|управлен/i.test(text))return 'teamwork meeting';
 }
 function emojiFor(text:string){if(/портфолио|сайт|codex|веб/i.test(text))return '💻';if(/исследован|интервью|гипотез/i.test(text))return '🔎';if(/метрик|конверси|данны|аналитик|эксперимент/i.test(text))return '📊';return '💡';}
+const segmenter=new Intl.Segmenter('ru',{granularity:'grapheme'});
+function emojiCluster(value:string){return /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(value)&&!(/^[©®™]$/.test(value));}
+function withoutEmoji(value:string){return [...segmenter.segment(value)].map(({segment})=>emojiCluster(segment)?/\u20e3/u.test(segment)?segment[0]:'' :segment).join('').replace(/[ \t]+\n/g,'\n').replace(/[ \t]{2,}/g,' ');}
+export function endingPolicy(revision='',previous?:{conclusion:boolean;question:boolean}){
+ const positive='(?:добав[а-яё]*|остав[а-яё]*|напиш[а-яё]*|сформулир[а-яё]*|заверш[а-яё]*|законч[а-яё]*)';
+ const allowed=(subject:string,prior=false)=>{if(new RegExp('(?:не\\s+(?:добав[а-яё]*|пиш[а-яё]*|нуж[а-яё]*)|без|убер[а-яё]*|удал[а-яё]*).{0,30}'+subject,'iu').test(revision))return false;return new RegExp(positive+'.{0,60}'+subject,'iu').test(revision)||prior;};
+ return {conclusion:allowed('(?:вывод[а-яё]*|заключени[а-яё]*|итог[а-яё]*)',previous?.conclusion),question:allowed('вопрос[а-яё]*',previous?.question)};
+}
+export function formalHeading(title:string){
+ const verbs:Record<string,string>={собери:'соберите',создай:'создайте',используй:'используйте',попробуй:'попробуйте',добавь:'добавьте',сохрани:'сохраните',открой:'откройте',выбери:'выберите',проверь:'проверьте',запусти:'запустите',сделай:'сделайте',подготовь:'подготовьте',начни:'начните'};
+ return title.replace(/^\p{L}+/u,word=>{const replacement=verbs[word.toLocaleLowerCase('ru-RU')];return replacement?replacement[0]!.toUpperCase()+replacement.slice(1):word;});
+}
+export function informalReaderAddress(text:string){
+ const prose=text.replace(/«[^»]*»|“[^”]*”|"[^"]*"/g,'');
+ return /(?<!\p{L})(?:ты|тебя|тебе|тобой|твой|твоя|твоё|твои|твоего|твоей|твоим|собери|создай|используй|попробуй|добавь|сохрани|открой|выбери|проверь|запусти|сделай|подготовь|начни)(?!\p{L})/iu.test(prose);
+}
+/** Repair predicates only when the line names exactly one tool, not a compound subject. */
+export function toolAgreement(text:string){
+ const verbs:Record<string,string>={отвечают:'отвечает',создают:'создаёт',хранят:'хранит',принимают:'принимает',размещают:'размещает',помогают:'помогает',обеспечивают:'обеспечивает',позволяют:'позволяет',организуют:'организует',управляют:'управляет',сохраняют:'сохраняет'};
+ return text.replace(/^([ \t]*(?:[-•][ \t]*)?(?:GigaChat(?:[ \t]+API)?|Gradio|Supabase(?:[ \t]*\(PostgreSQL\))?|Render|Codex|LangGraph|LangChain)[ \t]*[—–-][ \t]*)([^\n]*)/gimu,(_whole,prefix:string,body:string)=>{
+  const boundary=body.search(/[;,]/),head=boundary<0?body:body.slice(0,boundary),tail=boundary<0?'':body.slice(boundary);
+  const fixed=head.replace(/^(\p{L}+)|(?<=\sи\s)(\p{L}+)/gu,(word:string)=>verbs[word.toLocaleLowerCase('ru-RU')]??word);
+  return prefix+fixed+tail;
+ });
+}
 /** Correct obvious Russian Title Case while retaining names supplied in the sources. */
 export function sentenceCaseTitle(title:string,source:string){
  const words=[...title.matchAll(/\p{L}+/gu)];const russian=words.filter(w=>/^[\p{Script=Cyrillic}]+$/u.test(w[0]));
@@ -17,11 +42,14 @@ export function sentenceCaseTitle(title:string,source:string){
  }
  return title.replace(/\p{L}/u,letter=>/\p{Script=Cyrillic}/u.test(letter)?letter.toLocaleUpperCase('ru-RU'):letter);
 }
-export function formatPost(text:string,source:string){
+export function formatPost(text:string,source:string,revision?:string,preference?:{conclusion:boolean;question:boolean}){
  if(/^\s*[\[{]/.test(text))return text.trim();
- // Remove only the mechanical appended “Вопрос:” block; legitimate questions remain.
- text=text.replace(/\n+Вопрос\s*:\s*[^\n]*(?:\n[^\n]+)?\?\s*$/i,'').trim();
- const lines=text.split('\n');let title=sentenceCaseTitle(lines.shift()?.trim()??'',source);
- if(!/\p{Extended_Pictographic}/u.test(title))title=emojiFor(title+' '+source)+' '+title;
- return [title,...lines].join('\n').trim();
+ const ending=preference??endingPolicy(revision);
+ text=ending.conclusion?text.replace(/\n+(?:Вывод|Заключение|Итог)\s*:\s*/gi,'\n\n'):text.replace(/\n+(?:Вывод|Заключение|Итог)\s*:[\s\S]*?(?=\n+Вопрос\s*:|$)/i,'');
+ text=ending.question?text.replace(/\n+Вопрос\s*:\s*/gi,'\n\n'):text.replace(/\n+Вопрос\s*:\s*[^\n]*(?:\n[^\n]+)?\?\s*$/i,'');
+ if(!ending.conclusion)text=text.replace(/\n\s*\n(?:Такой подход экономит время и ресурсы|Таким образом[, ]|Подводя итог[, ]|В заключение[, ])[^\n]*\s*$/i,'');
+ const oldTitle=text.split('\n',1)[0]??'';const emoji=[...segmenter.segment(oldTitle)].find(({segment})=>emojiCluster(segment))?.segment;
+ const lines=withoutEmoji(text).trim().split('\n');let title=formalHeading(sentenceCaseTitle(lines.shift()?.trim()??'',source));
+ title=(emoji??emojiFor(title+' '+source))+' '+title;
+ return toolAgreement([title,...lines].join('\n').trim());
 }

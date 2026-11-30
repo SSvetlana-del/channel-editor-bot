@@ -25,9 +25,9 @@ it('keeps the explicit photo replacement and does not pick another stock image o
 it('respects the remove-photo action during subsequent revisions',async()=>{
  const result=await new Editor().build({...draft,items:[{...draft.items[0]!,photo:'old'}],suppressPhoto:true},DEFAULT_STYLE,'Сократи');expect(result.photo).toBeUndefined();expect(illustration).not.toHaveBeenCalled();
 });
-it('preserves the attribution for an automatically selected ready-made image',async()=>{
- vi.mocked(illustration).mockResolvedValue({value:'https://upload.wikimedia.org/a.jpg',credit:'Author · CC BY 4.0\nhttps://commons.wikimedia.org/wiki/File:A.jpg'});
- expect((await new Editor().build(draft,DEFAULT_STYLE)).photo?.credit).toContain('CC BY');
+it('keeps the photo source metadata available for an automatically selected CC0 image',async()=>{
+ vi.mocked(illustration).mockResolvedValue({value:'https://upload.wikimedia.org/a.jpg',credit:'Author · CC0\nhttps://commons.wikimedia.org/wiki/File:A.jpg',attributionOptional:true});
+ expect((await new Editor().build(draft,DEFAULT_STYLE)).photo?.credit).toContain('CC0');
 });
 
 it('handles a post about research with quotes and paragraphs without a writer JSON contract',async()=>{
@@ -54,4 +54,10 @@ it('preserves the checked post if the optional plain image query fails for an un
 
 it('keeps the checked post if the photo provider unexpectedly throws',async()=>{
  vi.mocked(illustration).mockRejectedValueOnce(Error('provider failed'));const result=await new Editor().build(draft,DEFAULT_STYLE);expect(result.text).toContain('Выберите метрику');expect(result.notes.join(' ')).toContain('Текст готов');
+});
+it('rewrites informal body address once and passes the formal text to the fact checker',async()=>{
+ vi.mocked(gigaText).mockReset().mockResolvedValueOnce('Портфолио\n\nТы можешь подготовить материалы и начать работу с сайтом.').mockResolvedValueOnce('Портфолио\n\nВы можете подготовить материалы и начать работу с сайтом.');const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);expect(result.text).toContain('Вы можете');expect(gigaText).toHaveBeenCalledTimes(2);
+});
+it('retains the explicitly requested ending preference with the built draft',async()=>{
+ const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE,'Добавь вывод и вопрос');expect(result.endingPreference).toEqual({conclusion:true,question:true});
 });

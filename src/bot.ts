@@ -5,7 +5,7 @@ import {TelegramRejected} from './telegram.js';
 import type {QueuePort} from './queue.js';
 import type {EditorPort} from './editor.js';
 import {ServiceError} from './errors.js';
-import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,type Draft,type Profile,type Update,type Work} from './types.js';
+import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,type Draft,type Profile,type Update,type Work} from './types.js';
 import {parseSchedule,displayTime} from './schedule.js';
 import {PhotoDownloadError} from './web.js';
 
@@ -63,7 +63,7 @@ export class Bot {
   const actor=u.callback_query?.from??u.message?.from,chat=u.callback_query?.message?.chat??u.message?.chat;
   if(actor?.id!==owner||chat?.type!=='private'||chat.id!==owner)return false;
   const p=await this.store.profile(owner)??{drafts:[],style:DEFAULT_STYLE};
-  if(p.style===LEGACY_DEFAULT_STYLE){p.style=DEFAULT_STYLE;await this.store.saveProfile(owner,p);}
+  if([LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE].includes(p.style)){p.style=DEFAULT_STYLE;await this.store.saveProfile(owner,p);}
   if(p.handledInputs?.includes(u.update_id))return false;
   const handled=()=>{p.handledInputs=[...(p.handledInputs??[]),u.update_id].slice(-64);};
   if(u.callback_query){
@@ -76,7 +76,7 @@ export class Bot {
    p.active=d.id;delete p.input;await this.store.saveProfile(owner,p);
    if(d.state==='publishing'){await this.show(d);return false;}
    if(action==='sources'){
-    await this.say(owner,`Материалы ${d.id}:\n`+(d.items.map((i,n)=>`${n+1}. ${i.text.slice(0,220)||'[Фото]'}${i.origin?'\n'+i.origin:''}`).join('\n\n')||'Пока пусто.')+'\n\n/remove НОМЕР — убрать материал до сборки.');return false;
+    await this.say(owner,`Материалы ${d.id}:\n`+(d.items.map((i,n)=>`${n+1}. ${i.text.slice(0,220)||'[Фото]'}${i.origin?'\n'+i.origin:''}`).join('\n\n')||'Пока пусто.')+'\n\n/remove НОМЕР — убрать материал до сборки.'+(d.photo?.credit?'\n\nИсточник фото (для справки):\n'+d.photo.credit:''));return false;
    }
    if(action==='restore'&&d.state==='uncertain'){d.state='ready';d.version++;delete d.scheduleToken;delete d.publishAt;await this.store.saveDraft(d);await this.show(d);return false;}
    if(action==='resolved'&&d.state==='uncertain'){d.state='published';d.version++;await this.store.saveDraft(d);await this.say(owner,'Отмечено как опубликованное. Повторной отправки не будет.');return false;}
@@ -178,7 +178,7 @@ export class Bot {
   d.state='generating';await this.store.saveDraft(d);await this.say(d.owner,revision?'Редактирую пост и проверяю факты…':'Читаю материалы, собираю пост и проверяю утверждения…');
   try{
    const result=await this.editor.build(d,p.style,revision);
-   d.text=result.text;d.photo=result.photo;d.items=result.items;d.state='ready';d.version++;delete d.error;delete d.errorDiagnostics;delete d.scheduleToken;delete d.publishAt;
+   d.text=result.text;d.photo=result.photo;d.items=result.items;if(result.endingPreference)d.endingPreference=result.endingPreference;d.state='ready';d.version++;delete d.error;delete d.errorDiagnostics;delete d.scheduleToken;delete d.publishAt;
    await this.store.saveDraft(d);await this.show(d);
    if(result.notes.length)await this.say(d.owner,result.notes.slice(0,4).join('\n'));
   }catch(e){

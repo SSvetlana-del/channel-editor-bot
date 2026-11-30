@@ -2,6 +2,7 @@ import {fetch,EnvHttpProxyAgent,FormData} from 'undici';
 import type {Channel,Photo} from './types.js';
 import {postEntities} from './post-format.js';
 import {downloadPhoto} from './web.js';
+import {attributionRequired} from './photo-policy.js';
 const dispatcher=process.env.HTTPS_PROXY||process.env.HTTP_PROXY?new EnvHttpProxyAgent():undefined;
 export type Buttons={text:string;callback_data:string}[][];
 export class TelegramRejected extends Error {constructor(public operation='unknown',public status?:number){super('Telegram rejected operation');}}
@@ -53,4 +54,4 @@ export class Telegram implements TelegramPort {
   return me.username;
  }
 }
-export function caption(text:string,photo:Photo){const value=text+(photo.credit?`\n\n${photo.credit}`:'');if(value.length>1024)throw new Error('Подпись к фото длиннее 1024 символов.');return value;}
+export function caption(text:string,photo:Photo){const value=text+(attributionRequired(photo)?`\n\n${photo.credit}`:'');if(value.length>1024)throw new Error('Подпись к фото длиннее 1024 символов.');return value;}
