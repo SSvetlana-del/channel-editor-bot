@@ -3,7 +3,7 @@ export class ServiceError extends Error {
  constructor(public code:string,public hint:string,public diagnostics?:FailureDiagnostics){super(hint);this.name='ServiceError';}
 }
 export class ConfigurationError extends Error {
- constructor(public fields:string[]){super('Invalid application configuration');this.name='ConfigurationError';}
+ constructor(public fields:string[],public problems:Record<string,string>={}){super('Invalid application configuration');this.name='ConfigurationError';}
 }
 export function networkCode(error:unknown):string {
  const seen=new Set<unknown>();let current=error;

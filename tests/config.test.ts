@@ -20,3 +20,9 @@ it.each(['not a URL','https://editor.example/api/webhook','http://editor.example
 it('explains the secret format rather than accepting a short or Cyrillic secret',()=>{
  vi.stubEnv('TELEGRAM_WEBHOOK_SECRET','секрет');try{config();throw Error('expected failure');}catch(e){expect((e as ConfigurationError).fields).toContain('TELEGRAM_WEBHOOK_SECRET');}
 });
+it('uses a single pasted .env REST URL assignment as the actual Redis client URL',()=>{
+ vi.stubEnv('UPSTASH_REDIS_REST_URL','UPSTASH_REDIS_REST_URL="https://example.upstash.io"');expect(config().UPSTASH_REDIS_REST_URL).toBe('https://example.upstash.io');
+});
+it('identifies a Redis connection-string format while omitting its embedded credentials',()=>{
+ vi.stubEnv('UPSTASH_REDIS_REST_URL','rediss://default:DO_NOT_RETURN@redis.example:6379');try{config();throw Error('expected rejection');}catch(e){expect(e).toMatchObject({fields:['UPSTASH_REDIS_REST_URL'],problems:{UPSTASH_REDIS_REST_URL:'redis_connection'}});expect(JSON.stringify(e)).not.toContain('DO_NOT_RETURN');}
+});

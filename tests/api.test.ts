@@ -48,3 +48,7 @@ it('shows the Telegram operation and safe error code for an invalid token',async
 it('identifies a timeout separately from invalid configuration or an invalid token',async()=>{
  const {TelegramUnavailable}=await import('../src/telegram.js');f.configure.mockRejectedValue(new TelegramUnavailable('setWebhook','timeout'));const r=response();await setup(req('',{'x-setup-secret':'s'.repeat(48)}),r as unknown as VercelResponse);expect(r.body).toMatchObject({code:'TELEGRAM_SETWEBHOOK_TIMEOUT'});
 });
+it('explains the Redis TCP versus REST URL mix-up without exposing the connection string',async()=>{
+ const {ConfigurationError}=await import('../src/errors.js');f.config.mockImplementation(()=>{throw new ConfigurationError(['UPSTASH_REDIS_REST_URL'],{UPSTASH_REDIS_REST_URL:'redis_connection'});});
+ const r=response();await setup(req('',{'x-setup-secret':'s'.repeat(48)}),r as unknown as VercelResponse);expect(r.body).toMatchObject({code:'CONFIG_INVALID',error:expect.stringContaining('строка подключения Redis')});expect(JSON.stringify(r.body)).not.toMatch(/rediss:\/\/|DO_NOT_RETURN/);
+});
