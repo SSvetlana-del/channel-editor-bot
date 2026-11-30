@@ -1,0 +1,4 @@
+import {timingSafeEqual} from 'node:crypto';
+import type {IncomingMessage} from 'node:http';
+export function constantEqual(actual:unknown,expected:string){if(typeof actual!=='string')return false;const a=Buffer.from(actual),b=Buffer.from(expected);return a.length===b.length&&timingSafeEqual(a,b);}
+export async function rawBody(req:IncomingMessage&{body?:unknown}){if(typeof req.body==='string'){if(Buffer.byteLength(req.body)>1000000)throw Error('Body too large');return req.body;}if(Buffer.isBuffer(req.body))return req.body.toString('utf8');if(req.body!==undefined)throw Error('Raw signed body unavailable');const parts:Buffer[]=[];let size=0;for await(const part of req){const data=Buffer.from(part);size+=data.length;if(size>1000000)throw Error('Body too large');parts.push(data);}return Buffer.concat(parts).toString('utf8');}

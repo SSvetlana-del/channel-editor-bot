@@ -1,0 +1,205 @@
+import {randomUUID} from 'node:crypto';
+import type {StorePort} from './store.js';
+import type {TelegramPort,Buttons} from './telegram.js';
+import {TelegramRejected} from './telegram.js';
+import type {QueuePort} from './queue.js';
+import type {EditorPort} from './editor.js';
+import {ServiceError} from './errors.js';
+import {DEFAULT_STYLE,type Draft,type Profile,type Update,type Work} from './types.js';
+import {parseSchedule,displayTime} from './schedule.js';
+
+const HELP='Продакт, в черновик\n\nПришлите идею, перешлите сообщения или добавьте фото с пояснением. Можно собрать до восьми материалов в одном черновике. Затем нажмите «Собрать пост».\n\n/new — новый черновик\n/drafts — сохранённые черновики\n/channel @username — подключить канал\n/style — настроить стиль\n/cancel — выйти из ввода правки или даты\n/help — подсказка\n\nДля публикации добавьте бота администратором своего канала с правом отправки сообщений. Без подтверждения бот ничего не публикует. Расписание — по Москве, до семи дней вперёд. Голосовые пока не поддерживаются.';
+function button(text:string,action:string,d:Draft){return {text,callback_data:`${action}:${d.id}:${d.version}`};}
+function keyboard(d:Draft):Buttons{
+ if(d.state==='collecting'||d.state==='failed'||d.state==='generating')return [[button('Собрать пост','build',d)],[button('Материалы','sources',d)]];
+ if(d.state==='scheduled')return [[button('Отменить расписание','unschedule',d)],[button('Материалы','sources',d)]];
+ if(d.state==='uncertain')return [[button('Уже опубликовано','resolved',d)],[button('Проверено: вернуть в черновики','restore',d)]];
+ if(d.state==='published')return [[button('Материалы','sources',d)]];
+ if(d.state!=='ready')return [];
+ return [[button('Опубликовать','publish',d),button('Отложить','schedule',d)],[button('Внести правку','edit',d),button('Сократить','short',d)],[button('Материалы','sources',d),button('Убрать фото','nophoto',d)]];
+}
+function link(d:Draft){return d.channel?.username&&d.messageId?`\nhttps://t.me/${d.channel.username}/${d.messageId}`:'';}
+export class Bot {
+ constructor(private store:StorePort,private telegram:TelegramPort,private queue:QueuePort,private editor:EditorPort){}
+ private async say(owner:number,text:string,buttons?:Buttons){await this.telegram.text(owner,text,buttons);}
+ async process(work:Work){
+  const original=work.type==='publish'?await this.store.draft(work.id):null;
+  const owner=work.type==='drain'?work.owner:original?.owner;if(!owner)return;
+  if(!await this.store.owner({id:owner}))return;
+  const token=randomUUID();if(!await this.store.lock(owner,token))throw Error('Owner busy');
+  try{
+   if(work.type==='publish'){
+    const draft=await this.store.draft(work.id);
+    if(!draft||draft.version!==work.version||draft.scheduleToken!==work.token||!['scheduled','publishing'].includes(draft.state))return;
+    if(draft.state==='scheduled'&&(draft.publishAt??Infinity)>Date.now()+1000)throw Error('Schedule not due');
+    await this.publish(draft);return;
+   }
+   for(let n=0;n<4;n++){
+    const update=await this.store.nextUpdate(owner);if(!update)break;
+    const expensive=await this.handle(owner,update);await this.store.markDone(owner,update.update_id);if(expensive)break;
+   }
+   // This durable owner queue preserves message order even when QStash deliveries race.
+   if(await this.store.nextUpdate(owner))await this.queue.enqueue({type:'drain',owner,nonce:randomUUID()});
+  }finally{await this.store.unlock(owner,token);}
+ }
+ private async newDraft(owner:number,p:Profile,id:string){
+  const existing=await this.store.draft(id);
+  if(existing){p.active=id;if(!p.drafts.includes(id))p.drafts.unshift(id);await this.store.saveProfile(owner,p);return existing;}
+  if(p.drafts.length>=40){await this.say(owner,'Сохранено 40 черновиков. Удалите ненужный: /delete ID. ID указан в списке /drafts.');return null;}
+  const d:Draft={id,owner,createdAt:Date.now(),updatedAt:Date.now(),version:1,state:'collecting',items:[]};
+  await this.store.saveDraft(d);p.active=id;p.drafts.unshift(id);delete p.input;await this.store.saveProfile(owner,p);return d;
+ }
+ private async show(d:Draft){
+  if(d.state==='publishing'){d.state='uncertain';await this.store.saveDraft(d);}
+  if(d.state==='published'){await this.say(d.owner,'Опубликовано.'+link(d),keyboard(d));return;}
+  if(d.state==='uncertain'){await this.say(d.owner,'Telegram не подтвердил отправку. Пост мог появиться в канале. Проверьте канал перед возвратом черновика — повторная отправка может создать дубликат.',keyboard(d));return;}
+  if(d.state==='generating'){await this.say(d.owner,'Предыдущая сборка не завершилась. Материалы сохранены; можно собрать пост заново.',keyboard(d));return;}
+  if(!d.text){await this.say(d.owner,`Черновик ${d.id}: материалов ${d.items.length}/8. Можно добавить ещё или собрать пост.`,keyboard(d));return;}
+  await this.telegram.preview(d.owner,d.text,d.photo,keyboard(d));
+  if(d.state==='scheduled')await this.say(d.owner,'Запланировано: '+displayTime(d.publishAt!));
+ }
+ private async handle(owner:number,u:Update):Promise<boolean>{
+  const actor=u.callback_query?.from??u.message?.from,chat=u.callback_query?.message?.chat??u.message?.chat;
+  if(actor?.id!==owner||chat?.type!=='private'||chat.id!==owner)return false;
+  const p=await this.store.profile(owner)??{drafts:[],style:DEFAULT_STYLE};
+  if(p.handledInputs?.includes(u.update_id))return false;
+  const handled=()=>{p.handledInputs=[...(p.handledInputs??[]),u.update_id].slice(-64);};
+  if(u.callback_query){
+   try{await this.telegram.callback(u.callback_query.id);}catch{}
+   const match=/^([a-z]+):(d\d+):(\d+)$/.exec(u.callback_query.data??'');if(!match)return false;
+   const [,action,id,v]=match;const d=await this.store.draft(id!);
+   if(!d||d.owner!==owner||!p.drafts.includes(d.id)){await this.say(owner,'Черновик недоступен. Откройте /drafts.');return false;}
+   if(action==='open'){p.active=d.id;delete p.input;await this.store.saveProfile(owner,p);await this.show(d);return false;}
+   if(d.version!==Number(v)&&action!=='sources'&&!(action==='build'&&['collecting','failed','generating'].includes(d.state))){await this.say(owner,'Эта кнопка относится к старой версии. Откройте актуальный черновик в /drafts.');return false;}
+   p.active=d.id;delete p.input;await this.store.saveProfile(owner,p);
+   if(d.state==='publishing'){await this.show(d);return false;}
+   if(action==='sources'){
+    await this.say(owner,`Материалы ${d.id}:\n`+(d.items.map((i,n)=>`${n+1}. ${i.text.slice(0,220)||'[Фото]'}${i.origin?'\n'+i.origin:''}`).join('\n\n')||'Пока пусто.')+'\n\n/remove НОМЕР — убрать материал до сборки.');return false;
+   }
+   if(action==='restore'&&d.state==='uncertain'){d.state='ready';d.version++;delete d.scheduleToken;delete d.publishAt;await this.store.saveDraft(d);await this.show(d);return false;}
+   if(action==='resolved'&&d.state==='uncertain'){d.state='published';d.version++;await this.store.saveDraft(d);await this.say(owner,'Отмечено как опубликованное. Повторной отправки не будет.');return false;}
+   if(action==='unschedule'&&d.state==='scheduled'){d.state='ready';d.version++;delete d.scheduleToken;delete d.publishAt;await this.store.saveDraft(d);await this.say(owner,'Отложенная публикация отменена.');await this.show(d);return false;}
+   if(action==='build'&&['collecting','failed','generating'].includes(d.state)){await this.build(d,p);return true;}
+   if(d.state!=='ready'){await this.say(owner,'Действие недоступно в текущем состоянии черновика. Откройте /drafts.');return false;}
+   if(action==='short'){await this.build(d,p,'Сократи текст примерно на треть, сохрани смысл, факты и оговорки.');return true;}
+   if(action==='edit'){p.input={kind:'edit',draft:d.id,version:d.version};await this.store.saveProfile(owner,p);await this.say(owner,'Напишите, что изменить в тексте. /cancel — отмена.');return false;}
+   if(action==='nophoto'){delete d.photo;d.suppressPhoto=true;d.version++;await this.store.saveDraft(d);await this.show(d);return false;}
+   if(action==='publish'||action==='schedule'){
+    if(!p.channel){await this.say(owner,'Сначала подключите канал: /channel @username.');return false;}
+    d.channel={...p.channel};await this.store.saveDraft(d);
+    if(action==='schedule'){p.input={kind:'schedule',draft:d.id,version:d.version};await this.store.saveProfile(owner,p);await this.say(owner,`Канал: ${d.channel.title}. Введите дату по Москве: ГГГГ-ММ-ДД ЧЧ:ММ. Можно запланировать на ближайшие семь дней. /cancel — отмена.`);}
+    else await this.say(owner,`Опубликовать эту версию в канале «${d.channel.title}»?`,[[button('Да, опубликовать','send',d)]]);
+    return false;
+   }
+   if(action==='send'){
+    if(!d.channel||p.channel?.id!==d.channel.id){await this.say(owner,'Канал изменился. Нажмите «Опубликовать» заново.');return false;}
+    await this.publish(d);return true;
+   }
+   return false;
+  }
+  const m=u.message;if(!m)return false;let text=(m.text??m.caption??'').trim();
+  const hidden=[...(m.entities??[]),...(m.caption_entities??[])].filter(e=>e.type==='text_link'&&e.url?.startsWith('https://')).map(e=>e.url!);
+  if(hidden.length)text+='\n'+[...new Set(hidden)].slice(0,3).join('\n');
+  if(text==='/start'||text==='/help'){await this.say(owner,HELP);return false;}
+  if(text==='/cancel'){delete p.input;await this.store.saveProfile(owner,p);await this.say(owner,'Ввод отменён. Материалы сохранены.');return false;}
+  if(text==='/drafts'){
+   const drafts=(await Promise.all(p.drafts.slice(0,10).map(id=>this.store.draft(id)))).filter((d):d is Draft=>Boolean(d));
+   const labels:Record<Draft['state'],string>={collecting:'материалы',generating:'собирается',ready:'готов',scheduled:'запланирован',publishing:'отправляется',published:'опубликован',uncertain:'проверить отправку',failed:'нужна повторная сборка'};
+   await this.say(owner,drafts.length?'Последние черновики:':'Черновиков пока нет. Пришлите материал.',drafts.map(d=>[button(`${d.id} · ${labels[d.state]} · ${(d.text??d.items[0]?.text??'Фото').slice(0,24)}`,'open',d)]));return false;
+  }
+  if(text==='/new'){const d=await this.newDraft(owner,p,`d${u.update_id}`);if(d)await this.say(owner,'Новый черновик. Пришлите текст, пересланные сообщения или фото с пояснением.',keyboard(d));return false;}
+  if(text.startsWith('/channel ')){
+   try{const channel=await this.telegram.channel(text.slice(9).trim(),owner);p.channel=channel;await this.store.saveProfile(owner,p);await this.say(owner,`Подключён канал «${channel.title}». Перед каждой публикацией я запрошу подтверждение.`);}
+   catch{await this.say(owner,'Не удалось подключить канал. Проверьте @username или ID, свои права администратора и право бота публиковать сообщения.');}return false;
+  }
+  if(text==='/style'){p.input={kind:'style'};await this.store.saveProfile(owner,p);await this.say(owner,'Текущий стиль:\n'+p.style+'\n\nОтправьте описание желаемого стиля или пример вашего поста, до 2000 символов. /cancel — отмена.');return false;}
+  if(text.startsWith('/delete ')){
+   const id=text.slice(8).trim(),d=await this.store.draft(id);
+   if(!d||d.owner!==owner||!p.drafts.includes(id)){await this.say(owner,'Черновик не найден.');return false;}
+   if(['publishing','uncertain'].includes(d.state)){await this.say(owner,'Сначала уточните результат отправки в /drafts.');return false;}
+   // Removing from the owner index also invalidates delayed jobs and old buttons.
+   p.drafts=p.drafts.filter(s=>s!==id);if(p.active===id)delete p.active;delete p.input;await this.store.deleteDraft(id,owner,p);await this.say(owner,'Черновик удалён. Его отложенная публикация отменена.');return false;
+  }
+  if(p.input?.kind==='style'){
+   if(!text||text.length>2000){await this.say(owner,'Нужно текстовое описание до 2000 символов.');return false;}
+   p.style=text;delete p.input;handled();await this.store.saveProfile(owner,p);await this.say(owner,'Стиль сохранён. Он будет использован при следующей сборке или правке.');return false;
+  }
+  if(p.input?.kind==='schedule'||p.input?.kind==='edit'){
+   const input=p.input,d=await this.store.draft(input.draft!);
+   if(input.kind==='schedule'&&d?.state==='scheduled'&&d.owner===owner&&d.version===input.version&&d.scheduleToken===`schedule-${u.update_id}`&&p.drafts.includes(d.id)){
+    await this.queue.enqueue({type:'publish',id:d.id,version:d.version,token:d.scheduleToken},d.publishAt);
+    delete p.input;handled();await this.store.saveProfile(owner,p);await this.say(owner,'Расписание сохранено: '+displayTime(d.publishAt!),keyboard(d));return false;
+   }
+   if(!d||d.owner!==owner||!p.drafts.includes(d.id)||d.version!==input.version||d.state!=='ready'){delete p.input;await this.store.saveProfile(owner,p);await this.say(owner,'Версия черновика изменилась. Откройте /drafts.');return false;}
+   if(input.kind==='schedule'){
+    let when:number;try{when=parseSchedule(text);}catch(e){await this.say(owner,(e as Error).message);return false;}
+    if(d.channel?.id!==p.channel?.id){await this.say(owner,'Канал изменился. Отмените ввод и выберите расписание заново.');return false;}
+    d.state='scheduled';d.publishAt=when;d.scheduleToken=`schedule-${u.update_id}`;
+    await this.store.saveDraft(d);
+    // Persist the token first; replay of this input below can safely restore the queue.
+    await this.queue.enqueue({type:'publish',id:d.id,version:d.version,token:d.scheduleToken},when);
+    delete p.input;handled();await this.store.saveProfile(owner,p);await this.say(owner,`Публикация в «${d.channel!.title}» запланирована: ${displayTime(when)}.`,keyboard(d));return false;
+   }
+   if(!text||text.length>2000){await this.say(owner,'Опишите правку текстом, до 2000 символов.');return false;}
+   await this.build(d,p,text);delete p.input;handled();await this.store.saveProfile(owner,p);return true;
+  }
+  if(m.voice){await this.say(owner,'Голосовые пока не поддерживаются. Пришлите текст или пересланное сообщение.');return false;}
+  let d=p.active?await this.store.draft(p.active):null;
+  if(text.startsWith('/remove ')){
+   if(!d||!['collecting','failed'].includes(d.state)){await this.say(owner,'Убирать исходные материалы можно до сборки поста. Создайте /new для новой версии.');return false;}
+   const n=Number(text.slice(8));if(!Number.isInteger(n)||n<1||n>d.items.length){await this.say(owner,'Номер материала указан неверно.');return false;}
+   if(d.lastInput!==u.update_id){d.items.splice(n-1,1);d.version++;d.lastInput=u.update_id;await this.store.saveDraft(d);}await this.show(d);return false;
+  }
+  if(text.startsWith('/')){await this.say(owner,'Неизвестная команда. /help — список действий.');return false;}
+  const photo=m.photo?.at(-1)?.file_id;if(!text&&!photo){await this.say(owner,'Пришлите текст или фото с подписью.');return false;}
+  if(text.length>3000){await this.say(owner,'Для одного материала доступно 3000 символов. Разделите его на несколько сообщений.');return false;}
+  if(d?.state==='ready'&&photo){
+   if(d.lastInput!==u.update_id){d.photo={value:photo};d.suppressPhoto=false;d.version++;d.lastInput=u.update_id;await this.store.saveDraft(d);}await this.say(owner,'Фото заменено. Текст сохранён.');await this.show(d);return false;
+  }
+  if(!d||!['collecting','failed'].includes(d.state))d=await this.newDraft(owner,p,`d${u.update_id}`);
+  if(!d)return false;
+  if(!d.items.some(i=>i.id===u.update_id)){
+   if(d.items.length>=8||d.items.reduce((sum,i)=>sum+i.text.length,0)+text.length>18000){await this.say(owner,'Лимит черновика: восемь материалов и 18 000 символов. Соберите этот пост или создайте /new.');return false;}
+   const origin=m.forward_origin?.type==='channel'&&m.forward_origin.chat?.username&&m.forward_origin.message_id?`https://t.me/${m.forward_origin.chat.username}/${m.forward_origin.message_id}`:undefined;
+   d.items.push({id:u.update_id,text,photo,origin});d.state='collecting';d.version++;await this.store.saveDraft(d);
+  }
+  await this.say(owner,`Материал добавлен: ${d.items.length}/8. Пришлите ещё или соберите пост.`,keyboard(d));return false;
+ }
+ private async build(d:Draft,p:Profile,revision?:string){
+  if(!d.items.length){await this.say(d.owner,'Сначала добавьте материал.');return;}
+  d.state='generating';await this.store.saveDraft(d);await this.say(d.owner,revision?'Редактирую пост и проверяю факты…':'Читаю материалы, собираю пост и проверяю утверждения…');
+  try{
+   const result=await this.editor.build(d,p.style,revision);
+   d.text=result.text;d.photo=result.photo;d.items=result.items;d.state='ready';d.version++;delete d.error;delete d.scheduleToken;delete d.publishAt;
+   await this.store.saveDraft(d);await this.show(d);
+   if(result.notes.length)await this.say(d.owner,result.notes.slice(0,4).join('\n'));
+  }catch(e){
+   // A revision failure preserves the last usable text and photograph.
+   d.state=d.text?'ready':'failed';d.error=e instanceof ServiceError?e.code:'EDITOR_FAILED';await this.store.saveDraft(d);
+   await this.say(d.owner,(e instanceof ServiceError?e.hint:'Не удалось подготовить текст. Исходные материалы сохранены. Попробуйте собрать пост позже.')+`\nКод: ${d.error}`,keyboard(d));
+  }
+ }
+ private async publish(d:Draft){
+  const p=await this.store.profile(d.owner);
+  if(!p?.drafts.includes(d.id))return;
+  if(d.state==='published')return;
+  if(d.state==='publishing'){
+   d.state='uncertain';await this.store.saveDraft(d);await this.show(d);return;
+  }
+  if(!d.channel||!d.text)return;
+  try{await this.telegram.channel(String(d.channel.id),d.owner);}catch{
+   d.state='ready';d.version++;delete d.scheduleToken;delete d.publishAt;await this.store.saveDraft(d);await this.say(d.owner,'Публикация остановлена: не удалось подтвердить доступ к каналу. Черновик сохранён.',keyboard(d));return;
+  }
+  d.state='publishing';await this.store.saveDraft(d);
+  try{
+   d.messageId=await this.telegram.publish(d.channel.id,d.text,d.photo);
+  }catch(e){
+   d.state=e instanceof TelegramRejected?'ready':'uncertain';d.version++;
+   if(d.state==='ready'){delete d.scheduleToken;delete d.publishAt;}
+   await this.store.saveDraft(d);
+   if(d.state==='uncertain')await this.show(d);else await this.say(d.owner,'Telegram отклонил публикацию. Проверьте права бота и канал; затем подтвердите отправку заново.',keyboard(d));return;
+  }
+  // Keep the sending checkpoint until the receipt is durably saved.
+  d.state='published';d.version++;await this.store.saveDraft(d);await this.say(d.owner,'Опубликовано.'+link(d));
+ }
+}

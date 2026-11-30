@@ -1,0 +1,5 @@
+{
+ "version":2,"framework":null,"buildCommand":"npm run build","outputDirectory":"public",
+ "functions":{"api/webhook.ts":{"maxDuration":30},"api/worker.ts":{"maxDuration":300,"includeFiles":"certs/**"},"api/setup.ts":{"maxDuration":60}},
+ "headers":[{"source":"/api/(.*)","headers":[{"key":"Cache-Control","value":"no-store"}]}]
+}
