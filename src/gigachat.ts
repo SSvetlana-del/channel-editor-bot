@@ -32,7 +32,7 @@ async function accessToken(): Promise<string> {
   try { response = await secureFetch('https://ngw.devices.sberbank.ru:9443/api/v2/oauth', {
     method: 'POST', dispatcher: transport(), signal: AbortSignal.timeout(20_000),
     headers: { Authorization: `Basic ${credentials.trim()}`, RqUID: randomUUID(), 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ scope: process.env.GIGACHAT_SCOPE || 'GIGACHAT_API_PERS' }).toString(),
+    body: new URLSearchParams({ scope: process.env.GIGACHAT_SCOPE?.trim() || 'GIGACHAT_API_PERS' }).toString(),
   }); } catch(error) { throw gigaFailure('oauth',undefined,error); }
   if (!response.ok) { await response.body?.cancel(); throw gigaFailure('oauth',response.status); }
   const parsed = z.object({ access_token: z.string(), expires_at: z.number() }).parse(await response.json());

@@ -1,2 +1,9 @@
 import type {VercelRequest,VercelResponse} from '@vercel/node';
-export default function handler(_req:VercelRequest,res:VercelResponse){return res.status(200).json({ok:true,service:'product-draft-editor',release:'1.0.0'});}
+import {config} from '../src/config.js';
+import {ConfigurationError} from '../src/errors.js';
+export default function handler(_req:VercelRequest,res:VercelResponse){
+ let fields:string[]=[];
+ try{config();}catch(e){fields=e instanceof ConfigurationError?e.fields:['configuration'];}
+ // Names are already public in .env.example; never return environment values.
+ return res.status(fields.length?503:200).json({ok:fields.length===0,service:'product-draft-editor',release:'1.0.1-setup-diagnostics',configuration:{valid:fields.length===0,invalidFields:fields}});
+}

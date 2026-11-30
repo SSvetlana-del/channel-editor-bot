@@ -2,7 +2,8 @@ import {fetch,EnvHttpProxyAgent} from 'undici';
 import type {Channel,Photo} from './types.js';
 const dispatcher=process.env.HTTPS_PROXY||process.env.HTTP_PROXY?new EnvHttpProxyAgent():undefined;
 export type Buttons={text:string;callback_data:string}[][];
-export class TelegramRejected extends Error {constructor(){super('Telegram rejected operation');}}
+export class TelegramRejected extends Error {constructor(public operation='unknown',public status?:number){super('Telegram rejected operation');}}
+export class TelegramUnavailable extends Error {constructor(public operation:string,public reason:'timeout'|'network'|'invalid_response'){super('Telegram connection failed');}}
 export interface TelegramPort {
  text(chat:number,text:string,buttons?:Buttons):Promise<number>;preview(chat:number,text:string,photo:Photo|undefined,buttons:Buttons):Promise<void>;
  publish(channel:number,text:string,photo?:Photo):Promise<number>;channel(target:string,owner:number):Promise<Channel>;
@@ -11,8 +12,14 @@ export interface TelegramPort {
 export class Telegram implements TelegramPort {
  constructor(private token:string){}
  private async call<T>(method:string,data:unknown):Promise<T>{
-  const response=await fetch(`https://api.telegram.org/bot${this.token}/${method}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(15000),dispatcher});
-  const result=await response.json() as {ok:boolean;result:T};if(!result.ok)throw new TelegramRejected();return result.result;
+  let response;
+  try{response=await fetch(`https://api.telegram.org/bot${this.token}/${method}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(15000),dispatcher});}
+  catch(e){throw new TelegramUnavailable(method,e instanceof Error&&['TimeoutError','AbortError'].includes(e.name)?'timeout':'network');}
+  let result:{ok?:boolean;result:T;error_code?:number};
+  try{result=await response.json() as typeof result;}catch{throw new TelegramUnavailable(method,'invalid_response');}
+  if(!result||typeof result.ok!=='boolean')throw new TelegramUnavailable(method,'invalid_response');
+  if(!result.ok)throw new TelegramRejected(method,typeof result.error_code==='number'?result.error_code:response.status);
+  return result.result;
  }
  async text(chat:number,text:string,buttons?:Buttons){const m=await this.call<{message_id:number}>('sendMessage',{chat_id:chat,text,reply_markup:buttons?{inline_keyboard:buttons}:undefined,link_preview_options:{is_disabled:true}});return m.message_id;}
  async preview(chat:number,text:string,photo:Photo|undefined,buttons:Buttons){

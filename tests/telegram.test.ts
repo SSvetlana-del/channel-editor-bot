@@ -24,3 +24,8 @@ it('registers ordered webhook deliveries with a secret and preserves pending mes
  f.fetch.mockResolvedValueOnce(ok({username:'product_draft_editor_bot'})).mockImplementation(async()=>ok(true));await new Telegram('123:fake').configure('https://editor.example/','s'.repeat(48));
  const payload=JSON.parse(f.fetch.mock.calls[2]![1].body);expect(payload).toEqual({url:'https://editor.example/api/webhook',secret_token:'s'.repeat(48),allowed_updates:['message','callback_query'],max_connections:1,drop_pending_updates:false});
 });
+it('retains only the operation and numeric code from a Telegram rejection',async()=>{
+ f.fetch.mockResolvedValueOnce(Response.json({ok:false,error_code:401,description:'DO_NOT_LOG_SECRET_OR_URL'},{status:401}));
+ try{await new Telegram('123:fake').configure('https://editor.example','s'.repeat(48));throw Error('expected failure');}
+ catch(e){expect(e).toMatchObject({operation:'getMe',status:401});expect(JSON.stringify(e)).not.toContain('DO_NOT_LOG_SECRET_OR_URL');}
+});
