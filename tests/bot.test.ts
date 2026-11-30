@@ -2,7 +2,7 @@ import {it,expect,vi} from 'vitest';
 import {Bot} from '../src/bot.js';
 import {TelegramRejected} from '../src/telegram.js';
 import {ServiceError} from '../src/errors.js';
-import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,type Draft,type Profile,type Update,type Work} from '../src/types.js';
+import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,type Draft,type Profile,type Update,type Work} from '../src/types.js';
 import {PhotoDownloadError} from '../src/web.js';
 import type {StorePort} from '../src/store.js';
 class MemoryStore implements StorePort {
@@ -128,11 +128,14 @@ it('keeps safe model diagnostics with the failed draft and exposes them only thr
  await f.send(f.click('build',await f.active()));await f.send(f.message('/debug'));expect((await f.active()).items).toHaveLength(1);expect((await f.active()).errorDiagnostics?.task).toBe('fact_check');expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('grounded: invalid_type');expect(f.telegram.publish).not.toHaveBeenCalled();
 });
 it('migrates only the previous default style and keeps user-authored styles intact',async()=>{
- const f=fixture();await f.store.saveProfile(1,{style:LEGACY_DEFAULT_STYLE,drafts:[]});await f.ready();expect((await f.store.profile(1))?.style).toBe(DEFAULT_STYLE);expect(DEFAULT_STYLE).toContain('без дополнительного вывода');
+ const f=fixture();await f.store.saveProfile(1,{style:LEGACY_DEFAULT_STYLE,drafts:[]});await f.ready();expect((await f.store.profile(1))?.style).toBe(DEFAULT_STYLE);expect(DEFAULT_STYLE).toContain('Личный канал Светланы');
 });
 it('treats an image download failure before Telegram submission as unsent rather than ambiguous',async()=>{
  const f=fixture();await f.ready();await f.connect();await f.send(f.click('publish',await f.active()));f.telegram.publish.mockRejectedValueOnce(new PhotoDownloadError());await f.send(f.click('send',await f.active()));expect((await f.active()).state).toBe('ready');expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Не удалось загрузить иллюстрацию');
 });
 it('updates the previous two-emoji default style for an existing owner',async()=>{
  const f=fixture();await f.store.saveProfile(1,{style:PREVIOUS_DEFAULT_STYLE,drafts:[]});await f.ready();expect((await f.store.profile(1))?.style).toBe(DEFAULT_STYLE);
+});
+it('migrates the currently saved generic editorial style to the personal product-manager voice',async()=>{
+ const f=fixture();await f.store.saveProfile(1,{style:PREVIOUS_EDITORIAL_STYLE,drafts:[]});await f.ready();expect((await f.store.profile(1))?.style).toBe(DEFAULT_STYLE);expect(DEFAULT_STYLE).toContain('первого лица');
 });

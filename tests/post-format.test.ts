@@ -46,3 +46,7 @@ it('retains explicitly requested endings on subsequent edits and allows their re
 it('detects informal reader address without mistaking formal imperatives or literal quotes for it',()=>{
  expect(informalReaderAddress('Выберите инструменты и соберите сайт.')).toBe(false);expect(informalReaderAddress('Соберите сайт. Ты можете начать с текста.')).toBe(true);expect(informalReaderAddress('Автор назвал материал «Создай сайт сам».')).toBe(false);
 });
+it('removes the reported instruction paragraph and generic savings outro from the old post',()=>{
+ const raw='Создайте сайт-портфолио с Codex\n\nGradio создаёт чат.\n\nЭтот подход сэкономит ваше время и ресурсы, позволив показать проекты.\n\nПоследний содержательный пункт: используйте современные технологии!';
+ const post=formatPost(raw,'портфолио');expect(post).toBe('💻 Создайте сайт-портфолио с Codex\n\nGradio создаёт чат.');expect(post).not.toContain('Последний содержательный пункт');
+});

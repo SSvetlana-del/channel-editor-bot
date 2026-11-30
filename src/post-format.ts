@@ -45,9 +45,10 @@ export function sentenceCaseTitle(title:string,source:string){
 export function formatPost(text:string,source:string,revision?:string,preference?:{conclusion:boolean;question:boolean}){
  if(/^\s*[\[{]/.test(text))return text.trim();
  const ending=preference??endingPolicy(revision);
+ text=text.replace(/(?:^|\n+)\s*(?:Последний\s+содержательный\s+пункт|Последний\s+пункт)\s*:[\s\S]*$/i,'').trim();
  text=ending.conclusion?text.replace(/\n+(?:Вывод|Заключение|Итог)\s*:\s*/gi,'\n\n'):text.replace(/\n+(?:Вывод|Заключение|Итог)\s*:[\s\S]*?(?=\n+Вопрос\s*:|$)/i,'');
  text=ending.question?text.replace(/\n+Вопрос\s*:\s*/gi,'\n\n'):text.replace(/\n+Вопрос\s*:\s*[^\n]*(?:\n[^\n]+)?\?\s*$/i,'');
- if(!ending.conclusion)text=text.replace(/\n\s*\n(?:Такой подход экономит время и ресурсы|Таким образом[, ]|Подводя итог[, ]|В заключение[, ])[^\n]*\s*$/i,'');
+ if(!ending.conclusion)text=text.replace(/\n\s*\n(?:(?:Такой|Этот) подход (?:экономит|сэкономит) (?:ваше )?время и ресурсы|Таким образом[, ]|Подводя итог[, ]|В заключение[, ])[^\n]*\s*$/i,'');
  const oldTitle=text.split('\n',1)[0]??'';const emoji=[...segmenter.segment(oldTitle)].find(({segment})=>emojiCluster(segment))?.segment;
  const lines=withoutEmoji(text).trim().split('\n');let title=formalHeading(sentenceCaseTitle(lines.shift()?.trim()??'',source));
  title=(emoji??emojiFor(title+' '+source))+' '+title;

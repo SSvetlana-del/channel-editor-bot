@@ -5,7 +5,7 @@ import {TelegramRejected} from './telegram.js';
 import type {QueuePort} from './queue.js';
 import type {EditorPort} from './editor.js';
 import {ServiceError} from './errors.js';
-import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,type Draft,type Profile,type Update,type Work} from './types.js';
+import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,type Draft,type Profile,type Update,type Work} from './types.js';
 import {parseSchedule,displayTime} from './schedule.js';
 import {PhotoDownloadError} from './web.js';
 
@@ -63,7 +63,7 @@ export class Bot {
   const actor=u.callback_query?.from??u.message?.from,chat=u.callback_query?.message?.chat??u.message?.chat;
   if(actor?.id!==owner||chat?.type!=='private'||chat.id!==owner)return false;
   const p=await this.store.profile(owner)??{drafts:[],style:DEFAULT_STYLE};
-  if([LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE].includes(p.style)){p.style=DEFAULT_STYLE;await this.store.saveProfile(owner,p);}
+  if([LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE].includes(p.style)){p.style=DEFAULT_STYLE;await this.store.saveProfile(owner,p);}
   if(p.handledInputs?.includes(u.update_id))return false;
   const handled=()=>{p.handledInputs=[...(p.handledInputs??[]),u.update_id].slice(-64);};
   if(u.callback_query){
