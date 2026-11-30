@@ -86,7 +86,7 @@ export function validationIssues(error:z.ZodError,value?:unknown){return error.i
 });}
 export function structuredTask(schema:JSONSchema):string{
  const keys=Object.keys((schema.properties??{}) as object);
- return keys.includes('isMeme')?'image_analysis':keys.includes('memes')?'research':keys.includes('queries')?'queries':keys.includes('allowed')?'moderation':keys.includes('grounded')?'fact_check':'structured';
+ return keys.includes('grounded')?'fact_check':keys.includes('imageQuery')?'illustration_query':'structured';
 }
 export async function runStructured<T>(schema:z.ZodType<T>,request:(repair?:{previous:unknown;issues:{code:string;path:string}[]},attempt?:number)=>Promise<{value:unknown;finishReason?:string}>):Promise<T>{
  const spec=z.toJSONSchema(schema) as JSONSchema;const task=structuredTask(spec);
@@ -110,5 +110,5 @@ export async function runStructured<T>(schema:z.ZodType<T>,request:(repair?:{pre
   repair={previous:typeof reply.value==='string'?reply.value.slice(0,14000):JSON.stringify(reply.value).slice(0,14000),issues};
  }
  const {ServiceError}=await import('./errors.js');
- throw new ServiceError(`GIGA_INVALID_JSON_${task.toUpperCase()}`,`Не удалось разобрать ответ Гигачата на этапе «${({image_analysis:'чтение изображения',research:'исследование мемов',queries:'поисковые запросы',moderation:'модерация',fact_check:'проверка фактов'} as Record<string,string>)[task]??'структурированные данные'}». Проверка фактов и картинок сохранена.`,{task,reason:lastReason,issues:lastIssues});
+ throw new ServiceError(`GIGA_INVALID_JSON_${task.toUpperCase()}`,`Не удалось разобрать ответ Гигачата на этапе «${({fact_check:'проверка утверждений',illustration_query:'подбор иллюстрации'} as Record<string,string>)[task]??'обработка данных'}». Пост не опубликован. Исходные материалы сохранены.`,{task,reason:lastReason,issues:lastIssues});
 }

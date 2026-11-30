@@ -102,6 +102,12 @@ export class Bot {
   if(hidden.length)text+='\n'+[...new Set(hidden)].slice(0,3).join('\n');
   if(text==='/start'||text==='/help'){await this.say(owner,HELP);return false;}
   if(text==='/cancel'){delete p.input;await this.store.saveProfile(owner,p);await this.say(owner,'Ввод отменён. Материалы сохранены.');return false;}
+  if(text==='/debug'){
+   const d=p.active?await this.store.draft(p.active):null;
+   if(!d||d.owner!==owner||!p.drafts.includes(d.id)){await this.say(owner,'Сначала добавьте материал и соберите пост.');return false;}
+   const info=d.errorDiagnostics;
+   await this.say(owner,[`Черновик: ${d.id}`,`Состояние: ${d.state}`,`Код: ${d.error??'ошибки нет'}`,...(info?[`Этап: ${info.task}`,`Причина: ${info.reason}`,...info.issues.map(i=>`${i.path||'(корень)'}: ${i.code}`)]:[])].join('\n'));return false;
+  }
   if(text==='/drafts'){
    const drafts=(await Promise.all(p.drafts.slice(0,10).map(id=>this.store.draft(id)))).filter((d):d is Draft=>Boolean(d));
    const labels:Record<Draft['state'],string>={collecting:'материалы',generating:'собирается',ready:'готов',scheduled:'запланирован',publishing:'отправляется',published:'опубликован',uncertain:'проверить отправку',failed:'нужна повторная сборка'};
@@ -170,12 +176,12 @@ export class Bot {
   d.state='generating';await this.store.saveDraft(d);await this.say(d.owner,revision?'Редактирую пост и проверяю факты…':'Читаю материалы, собираю пост и проверяю утверждения…');
   try{
    const result=await this.editor.build(d,p.style,revision);
-   d.text=result.text;d.photo=result.photo;d.items=result.items;d.state='ready';d.version++;delete d.error;delete d.scheduleToken;delete d.publishAt;
+   d.text=result.text;d.photo=result.photo;d.items=result.items;d.state='ready';d.version++;delete d.error;delete d.errorDiagnostics;delete d.scheduleToken;delete d.publishAt;
    await this.store.saveDraft(d);await this.show(d);
    if(result.notes.length)await this.say(d.owner,result.notes.slice(0,4).join('\n'));
   }catch(e){
    // A revision failure preserves the last usable text and photograph.
-   d.state=d.text?'ready':'failed';d.error=e instanceof ServiceError?e.code:'EDITOR_FAILED';await this.store.saveDraft(d);
+   d.state=d.text?'ready':'failed';d.error=e instanceof ServiceError?e.code:'EDITOR_FAILED';if(e instanceof ServiceError&&e.diagnostics)d.errorDiagnostics=e.diagnostics;else delete d.errorDiagnostics;await this.store.saveDraft(d);
    await this.say(d.owner,(e instanceof ServiceError?e.hint:'Не удалось подготовить текст. Исходные материалы сохранены. Попробуйте собрать пост позже.')+`\nКод: ${d.error}`,keyboard(d));
   }
  }

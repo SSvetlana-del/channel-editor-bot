@@ -50,9 +50,17 @@ async function complete(system:string,input:unknown,extra:Record<string,unknown>
  const reply=z.object({choices:z.array(z.object({message:z.object({content:z.string().nullable().optional(),function_call:z.object({name:z.string(),arguments:z.unknown()}).optional()}),finish_reason:z.string().optional()})).min(1)}).parse(result.data).choices[0]!;
  return {...reply,requestId:result.requestId,base:result.base};
 }
-export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T>):Promise<T>{
+export async function gigaText(system:string,input:unknown):Promise<string>{
+ const budget:GigaRequestBudget={deadline:Date.now()+40000,timeoutMs:30000,timeoutRetriesLeft:0};
+ const reply=await complete(system,input,{function_call:'none',max_tokens:1200},budget);
+ if(reply.finish_reason==='blacklist')throw new ServiceError('GIGA_OUTPUT_BLOCKED','Гигачат отклонил обработку материала. Исходники сохранены.');
+ if(reply.finish_reason==='length')throw new ServiceError('EDITOR_TEXT_TRUNCATED','Ответ редактора оборвался. Материалы сохранены; можно собрать пост заново.');
+ if(reply.message.function_call||!reply.message.content?.trim())throw new ServiceError('EDITOR_TEXT_EMPTY','Редактор не вернул текст поста. Материалы сохранены.');
+ return reply.message.content.trim();
+}
+export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T>,options?:{budgetMs:number}):Promise<T>{
  const spec=z.toJSONSchema(schema) as JSONSchema;
- const budget:GigaRequestBudget={deadline:Date.now()+70000,timeoutMs:35000,timeoutRetriesLeft:0};
+ const budget:GigaRequestBudget={deadline:Date.now()+(options?.budgetMs??70000),timeoutMs:Math.min(35000,options?.budgetMs??70000),timeoutRetriesLeft:0};
  let mode:'function'|'json_schema'='function';let fallbackUsed=false;
  return runStructured(schema,async(repair,attempt)=>{
   if(repair&&mode==='json_schema'&&!fallbackUsed){mode='function';fallbackUsed=true;}

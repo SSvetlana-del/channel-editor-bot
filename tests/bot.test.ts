@@ -122,3 +122,7 @@ it('recovers a failed drain continuation without duplicating already saved mater
 it('lets a collection button assemble all subsequently added materials without weakening publication version checks',async()=>{
  const f=fixture();await f.send(f.message('Первое наблюдение о продукте.'));const first=await f.active();await f.send(f.message('Второе наблюдение о пользователях.'));await f.send(f.click('build',first));expect(f.editor.build).toHaveBeenCalledTimes(1);expect(f.editor.build.mock.calls[0]?.[0].items).toHaveLength(2);expect((await f.active()).state).toBe('ready');
 });
+it('keeps safe model diagnostics with the failed draft and exposes them only through the owner flow',async()=>{
+ const f=fixture();await f.send(f.message('Исходное наблюдение о важности исследований.'));f.editor.build.mockRejectedValueOnce(new ServiceError('GIGA_INVALID_JSON_FACT_CHECK','Не удалось проверить утверждения.',{task:'fact_check',reason:'schema',issues:[{path:'grounded',code:'invalid_type'}]}));
+ await f.send(f.click('build',await f.active()));await f.send(f.message('/debug'));expect((await f.active()).items).toHaveLength(1);expect((await f.active()).errorDiagnostics?.task).toBe('fact_check');expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('grounded: invalid_type');expect(f.telegram.publish).not.toHaveBeenCalled();
+});
