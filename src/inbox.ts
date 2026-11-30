@@ -23,7 +23,8 @@ export class Inbox {
    if(id.startsWith('d')&&!map.has(id))continue;
    const previous=map.get(id);map.set(id,{id,title:previous?.title??n.suggestion?.title??topicTitle(n.item!.text),sample:((previous?.sample??'')+'\n'+n.item!.text).slice(0,700)});
   }
-  const latest=notes[0]?.suggestion?.target,recent=latest?(p.groupDrafts?.[latest]??latest):p.lastCollected??p.active;
+  const latest=notes[0]?.suggestion?.target,focus=p.topicFocus?(p.groupDrafts?.[p.topicFocus]??p.topicFocus):undefined;
+  const recent=focus&&map.has(focus)?focus:latest?(p.groupDrafts?.[latest]??latest):p.lastCollected??p.active;
   return {list:[...map.values()],recent};
  }
  private async card(owner:number,p:Profile,n:PendingNote){
@@ -31,7 +32,10 @@ export class Inbox {
   const buttons:Buttons=[];
   if(n.suggestion)buttons.push([{text:`Добавить в «${n.suggestion.title.slice(0,42)}»`,callback_data:`route:${n.id}:${n.suggestion.target}`}]);
   buttons.push([{text:'Выбрать другую тему',callback_data:`pick:${n.id}:0`}],[{text:'Создать новую тему',callback_data:`newtopic:${n.id}`},{text:'Удалить заметку',callback_data:`dropnote:${n.id}`}]);
-  await this.telegram.text(owner,`Заметка сохранена:\n${n.item.text.slice(0,180)||'[Фото без подписи]'}\n\n`+(n.suggestion?`Предлагаю тему «${n.suggestion.title}».`:'Не удалось уверенно выбрать тему.')+' До подтверждения она не попадёт в материалы поста.',buttons);
+  const target=n.suggestion?.target,id=target?(p.groupDrafts?.[target]??target):undefined;
+  const existing=id&&p.drafts.includes(id)?await this.store.draft(id):null;
+  const count=existing&&existing.owner===owner?` В черновике уже материалов: ${existing.items.length}/8.`:'';
+  await this.telegram.text(owner,`Заметка сохранена:\n${n.item.text.slice(0,180)||'[Фото без подписи]'}\n\n`+(n.suggestion?`Предлагаю тему «${n.suggestion.title}».${count}`:'Не удалось уверенно выбрать тему.')+' До подтверждения она не попадёт в материалы поста.',buttons);
  }
  async receive(owner:number,p:Profile,item:SourceItem){
   const id=`n${item.id}`;let note=await this.store.note(id);
@@ -49,6 +53,7 @@ export class Inbox {
    }catch(e){note.routingError=e instanceof ServiceError?e.code:'TOPIC_ROUTE_FAILED';}
    await this.store.saveNote(note);
   }
+  if(note.suggestion){p.topicFocus=note.suggestion.target;await this.store.saveProfile(owner,p);}
   await this.card(owner,p,note);
  }
  async list(owner:number,p:Profile,page=0){
@@ -81,6 +86,7 @@ export class Inbox {
   if(!d.title)d.title=title??note.suggestion?.title??topicTitle(d.items[0]?.text??'');
   await this.store.saveDraft(d);
   p.drafts=[d.id,...p.drafts.filter(id=>id!==d!.id)];p.pendingNotes=(p.pendingNotes??[]).filter(id=>id!==note.id);p.lastCollected=d.id;if(!p.active)p.active=d.id;
+  if(!p.topicFocus||p.topicFocus===target||target!==note.suggestion?.target||forceNew)p.topicFocus=d.id;
   if(virtual){p.groupDrafts={...p.groupDrafts,[target]:d.id};}if(p.input?.note===note.id)delete p.input;
   await this.store.saveProfile(owner,p);
   // Keep only a receipt; the source lives in the chosen draft, not a second copy.
@@ -112,7 +118,7 @@ export class Inbox {
    d.title=title;await this.store.saveDraft(d);await this.telegram.text(owner,`Название темы: «${title}».`);
   }else{
    if(p.drafts.length>=40){await this.telegram.text(owner,'Сначала удалите ненужный черновик: достигнут лимит 40.');return true;}
-   const id=`d${u.update_id}`;let d=await this.store.draft(id);if(!d){d={id,owner,title,createdAt:Date.now(),updatedAt:Date.now(),version:1,state:'collecting',items:[]};await this.store.saveDraft(d);}p.active=id;p.lastCollected=id;if(!p.drafts.includes(id))p.drafts.unshift(id);
+   const id=`d${u.update_id}`;let d=await this.store.draft(id);if(!d){d={id,owner,title,createdAt:Date.now(),updatedAt:Date.now(),version:1,state:'collecting',items:[]};await this.store.saveDraft(d);}p.active=id;p.lastCollected=id;p.topicFocus=id;if(!p.drafts.includes(id))p.drafts.unshift(id);
    await this.telegram.text(owner,`Тема «${title}» создана. Пришлите первую заметку.`);
   }
   delete p.input;p.handledInputs=[...(p.handledInputs??[]),u.update_id].slice(-64);await this.store.saveProfile(owner,p);return true;

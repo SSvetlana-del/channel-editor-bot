@@ -17,7 +17,7 @@ it('suggests the single portfolio draft for its continuation with tools',async()
  expect((await new TopicRouter().route({id:2,text:'Инструменты и реализация: GigaChat, LangGraph, Gradio'},topics.slice(0,1),'g1')).target).toBe('g1');
 });
 it('asks GigaChat to resolve ambiguous notes without changing or publishing sources',async()=>{
- vi.mocked(gigaJSON).mockResolvedValue({target:'g1',title:'Портфолио'});const item={id:5,text:'Инструменты и реализация: Gradio'};
+ vi.mocked(gigaJSON).mockResolvedValue({target:'g1',title:'Портфолио'});const item={id:5,text:'Наблюдения о подходе к проекту'};
  const result=await new TopicRouter().route(item,topics,'g1');expect(result.target).toBe('g1');expect(result.item).toMatchObject(item);expect(gigaJSON).toHaveBeenCalledWith(expect.stringContaining('Не смешивай'),expect.objectContaining({candidates:topics,recent:'g1'}),expect.anything(),{budgetMs:20000});
 });
 it('propagates routing failures so saved notes can be assigned manually',async()=>{

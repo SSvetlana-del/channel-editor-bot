@@ -1,5 +1,6 @@
 import {it,expect,vi} from 'vitest';
 import {Bot} from '../src/bot.js';
+import {TopicRouter} from '../src/topic-router.js';
 import {TelegramRejected} from '../src/telegram.js';
 import {ServiceError} from '../src/errors.js';
 import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,type PendingNote,type Draft,type Profile,type Update,type Work} from '../src/types.js';
@@ -143,12 +144,12 @@ it('migrates the currently saved generic editorial style to the personal product
  const f=fixture();await f.store.saveProfile(1,{style:PREVIOUS_EDITORIAL_STYLE,drafts:[]});await f.ready();expect((await f.store.profile(1))?.style).toBe(DEFAULT_STYLE);expect(DEFAULT_STYLE).toContain('первого лица');
 });
 
-function topicFixture(){
+function topicFixture(actualRouter?:import('../src/topic-router.js').TopicRouterPort){
  const router={route:vi.fn(async(item:import('../src/types.js').SourceItem,candidates:import('../src/types.js').TopicCandidate[])=>{
   const title=/работ|безработиц/.test(item.text)?'Поиск работы':'Сайт-портфолио';
   return {target:candidates.find(c=>c.title===title)?.id??'new',title,item};
  })};
- const f=fixture(router);
+ const f=fixture(actualRouter??router);
  const action=(data:string)=>{const u=f.message('');delete u.message;u.callback_query={id:'topic',from:{id:1},data,message:{message_id:1,chat:{id:1,type:'private'}}};return u;};
  async function confirm(id:string){const n=(await f.store.note(id))!;await f.send(action(`route:${id}:${n.suggestion!.target}`));}
  return {...f,router,action,confirm};
@@ -205,4 +206,28 @@ it('supports named topics, renaming and deleting unconfirmed notes without retai
  const f=topicFixture();await f.send(f.message('/new'));await f.send(f.message('Мои исследования'));const d=await f.active();expect(d.title).toBe('Мои исследования');
  await f.send(f.click('rename',d));await f.send(f.message('Исследования пользователей'));expect((await f.active()).title).toBe('Исследования пользователей');
  await f.send(f.message('Сайт-портфолио'));const n=[...f.store.notes.values()][0]!;await f.send(f.action('dropnote:'+n.id));expect((await f.store.note(n.id))!.item).toBeUndefined();expect((await f.store.profile(1))!.pendingNotes).toEqual([]);
+});
+it('keeps a newly named portfolio draft separate from an older draft with two materials',async()=>{
+ const f=topicFixture(new TopicRouter());
+ await f.send(f.message('Сайт-портфолио: старая идея'));await f.confirm('n1');
+ const old=await f.active();old.items.push({id:0,text:'Второй старый материал'});await f.store.saveDraft(old);
+ await f.send(f.message('/new'));const title=f.message('сайт-портфолио');await f.send(title);const fresh=await f.active();
+ const first=f.message('как собрать свой сайт-портфолио с помощью Codex за 1 час');await f.send(first);const note1=(await f.store.note(`n${first.update_id}`))!;
+ expect(note1.suggestion).toEqual({target:fresh.id,title:'сайт-портфолио'});await f.confirm(note1.id);
+ expect((await f.store.draft(fresh.id))!.items).toHaveLength(1);expect((await f.store.draft(old.id))!.items).toHaveLength(2);
+ const second=f.message('Инструменты и реализация\nGigaChat API — ответы на вопросы; Gradio — веб-чат; Render — размещение приложения.');await f.send(second);
+ expect((await f.store.note(`n${second.update_id}`))!.suggestion!.target).toBe(fresh.id);await f.confirm(`n${second.update_id}`);
+ expect((await f.store.draft(fresh.id))!.items.map(i=>i.id)).toEqual([first.update_id,second.update_id]);
+ await f.send(f.click('build',(await f.store.draft(fresh.id))!));expect(f.editor.build.mock.calls[0]![0].items).toHaveLength(2);
+});
+it('uses an explicitly opened topic rather than an older pending proposal',async()=>{
+ const f=topicFixture(new TopicRouter());await f.send(f.message('/new'));await f.send(f.message('Сайт-портфолио: новый подход'));const selected=await f.active();
+ const old:Draft={...selected,id:'d999',title:'Сайт-портфолио: старый подход',items:[{id:0,text:'Старый материал'}]};await f.store.saveDraft(old);
+ const p=(await f.store.profile(1))!;p.drafts.push(old.id);await f.store.saveProfile(1,p);await f.send(f.click('open',old));
+ const pending=f.message('Сайт-портфолио с Codex');await f.send(pending);await f.send(f.click('open',selected));
+ const next=f.message('Сайт-портфолио с Codex за час');await f.send(next);expect((await f.store.note(`n${next.update_id}`))!.suggestion!.target).toBe(selected.id);
+});
+it('does not force a clearly different subject into the explicitly selected portfolio draft',async()=>{
+ const f=topicFixture(new TopicRouter());await f.send(f.message('/new'));await f.send(f.message('Сайт-портфолио'));const source=f.message('Сложности поиска работы');await f.send(source);
+ const n=(await f.store.note(`n${source.update_id}`))!;expect(n.suggestion!.target).toMatch(/^g/);expect(n.suggestion!.title).toBe('Поиск работы');expect((await f.active()).items).toHaveLength(0);
 });

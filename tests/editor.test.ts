@@ -13,7 +13,7 @@ it('checks the generated post against original materials before returning the pr
  const result=await new Editor().build(draft,DEFAULT_STYLE);expect(result.text).toBe(formatPost(text,draft.items[0]!.text));expect(gigaJSON).toHaveBeenCalledTimes(1);expect(vi.mocked(gigaJSON).mock.calls[0]?.[1]).toMatchObject({text:formatPost(text,draft.items[0]!.text),materials:[{text:draft.items[0]!.text}]});expect(gigaText).toHaveBeenCalledTimes(1);
 });
 it('rejects unsupported metrics or invented personal experience before publication',async()=>{
- vi.mocked(gigaJSON).mockReset().mockResolvedValueOnce({grounded:false,reason:'Invented metric'});
+ vi.mocked(gigaJSON).mockReset().mockResolvedValue({grounded:false,unsupportedClaims:['Выдуманный результат']});
  await expect(new Editor().build(draft,DEFAULT_STYLE)).rejects.toMatchObject({code:'POST_UNGROUNDED'});
 });
 it('does not interpret an unreadable link or an uncaptioned photo as factual source material',async()=>{
@@ -75,4 +75,23 @@ it('removes the leaked closing instruction before checking the first-person draf
 });
 it('instructs the fact checker to separate author framing from unsupported first-person accomplishments',async()=>{
  await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);expect(vi.mocked(gigaJSON).mock.calls[0]?.[0]).toContain('первое лицо и авторская подача разрешены');expect(vi.mocked(gigaJSON).mock.calls[0]?.[0]).toContain('неподтверждённых конкретных прошлых действиях');
+});
+it('repairs an unsupported first-person result once from unchanged sources and rechecks the repaired text',async()=>{
+ const materials=[{id:1,text:'как собрать свой сайт-портфолио с помощью Codex за 1 час'},{id:2,text:'Инструменты: GigaChat API — ответы на вопросы; Gradio — веб-чат; Render — размещение приложения.'}];
+ vi.mocked(gigaText).mockReset().mockResolvedValueOnce('Моё портфолио за час\n\nЯ создала сайт за один час и увеличила число приглашений на собеседование вдвое.').mockResolvedValueOnce('Мой план сайта-портфолио\n\nДелюсь подходом к сборке с Codex: GigaChat API отвечает на вопросы, Gradio создаёт веб-чат, Render размещает приложение.');
+ vi.mocked(gigaJSON).mockReset().mockResolvedValueOnce({grounded:false,unsupportedClaims:['Автор уже собрала сайт за час','Приглашений стало вдвое больше']}).mockResolvedValueOnce({grounded:true,unsupportedClaims:[]});
+ const result=await new Editor().build({...draft,items:materials,suppressPhoto:true},DEFAULT_STYLE);
+ expect(result.text).toContain('Делюсь подходом');expect(result.text).not.toContain('вдвое');expect(gigaJSON).toHaveBeenCalledTimes(2);
+ expect(vi.mocked(gigaText).mock.calls[1]?.[1]).toMatchObject({materials:materials.map(i=>({text:i.text})),factCheckIssues:['Автор уже собрала сайт за час','Приглашений стало вдвое больше']});
+ expect(vi.mocked(gigaJSON).mock.calls[1]?.[1]).toMatchObject({text:result.text});expect(result.items.map(i=>i.text)).toEqual(materials.map(i=>i.text));
+});
+it('keeps publication blocked if the corrected text still has unsupported claims',async()=>{
+ vi.mocked(gigaJSON).mockReset().mockResolvedValue({grounded:false,unsupportedClaims:['Неподтверждённый опыт']});
+ await expect(new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE)).rejects.toMatchObject({code:'POST_UNGROUNDED',diagnostics:{task:'editor_facts',reason:'ungrounded_after_rewrite',factIssues:['Неподтверждённый опыт']}});
+ expect(gigaJSON).toHaveBeenCalledTimes(2);expect(gigaText).toHaveBeenCalledTimes(2);expect(illustration).not.toHaveBeenCalled();
+});
+it('validates author voice after a factual repair as well as before it',async()=>{
+ vi.mocked(gigaJSON).mockReset().mockResolvedValue({grounded:false,unsupportedClaims:['Ошибка']});
+ vi.mocked(gigaText).mockReset().mockResolvedValueOnce(text).mockResolvedValueOnce('Портфолио с Codex\n\nCodex предлагает удобный способ создания сайтов. Вам понадобятся инструменты.');
+ await expect(new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE)).rejects.toMatchObject({code:'EDITOR_VOICE_INVALID'});expect(gigaJSON).toHaveBeenCalledTimes(1);
 });

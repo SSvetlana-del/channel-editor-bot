@@ -76,7 +76,7 @@ export class Bot {
    const match=/^([a-z]+):(d\d+):(\d+)$/.exec(u.callback_query.data??'');if(!match)return false;
    const [,action,id,v]=match;const d=await this.store.draft(id!);
    if(!d||d.owner!==owner||!p.drafts.includes(d.id)){await this.say(owner,'Черновик недоступен. Откройте /drafts.');return false;}
-   if(action==='open'){p.active=d.id;delete p.input;await this.store.saveProfile(owner,p);await this.show(d);return false;}
+   if(action==='open'){p.active=d.id;p.topicFocus=d.id;delete p.input;await this.store.saveProfile(owner,p);await this.show(d);return false;}
    if(d.version!==Number(v)&&action!=='sources'&&!(action==='build'&&['collecting','failed','generating'].includes(d.state))){await this.say(owner,'Эта кнопка относится к старой версии. Откройте актуальный черновик в /drafts.');return false;}
    p.active=d.id;delete p.input;await this.store.saveProfile(owner,p);
    if(d.state==='publishing'){await this.show(d);return false;}
@@ -114,7 +114,7 @@ export class Bot {
    const d=p.active?await this.store.draft(p.active):null;
    if(!d||d.owner!==owner||!p.drafts.includes(d.id)){await this.say(owner,'Сначала добавьте материал и соберите пост.');return false;}
    const info=d.errorDiagnostics;
-   await this.say(owner,[`Черновик: ${d.id}`,`Состояние: ${d.state}`,`Код: ${d.error??'ошибки нет'}`,...(info?[`Этап: ${info.task}`,`Причина: ${info.reason}`,...info.issues.map(i=>`${i.path||'(корень)'}: ${i.code}`)]:[])].join('\n'));return false;
+   await this.say(owner,[`Черновик: ${d.id}`,`Состояние: ${d.state}`,`Код: ${d.error??'ошибки нет'}`,...(info?[`Этап: ${info.task}`,`Причина: ${info.reason}`,...info.issues.map(i=>`${i.path||'(корень)'}: ${i.code}`),...(info.factIssues??[]).map(s=>'Проверка отметила: '+s)]:[])].join('\n'));return false;
   }
   if(text==='/drafts'){await this.listDrafts(owner,p);return false;}
   if(text==='/inbox'&&this.inbox){await this.inbox.list(owner,p);return false;}
