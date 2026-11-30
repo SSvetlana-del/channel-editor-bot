@@ -16,7 +16,7 @@ export class Editor implements EditorPort {
   const substantive=items.map(i=>i.text.replace(/https:\/\/\S+/g,'')+' '+(i.links??[]).map(l=>l.text).join(' ')).join(' ').trim();
   if(substantive.length<10)throw new ServiceError('SOURCE_EMPTY','Добавьте пояснение к фотографии или текст: по одной картинке и недоступной ссылке нельзя подготовить достоверный пост.');
   const providedPhoto=items.find(i=>i.photo)?.photo;
-  const payload={materials:items.map(i=>({text:i.text,origin:i.origin,links:i.links})),style,previousText:draft.text,revision};
+  const payload={topic:draft.title,materials:items.map(i=>({text:i.text,origin:i.origin,links:i.links})),style,previousText:draft.text,revision};
   const ending=endingPolicy(revision,draft.endingPreference);
   const instructions=RULE+' '+AUTHOR_VOICE+' Правила оформления: обращайтесь к читателю только на «вы»: «соберите», «используйте», «подготовьте». Ровно один эмодзи на весь пост, в заголовке. GigaChat API отвечает; Gradio создаёт; Supabase хранит и принимает; Render размещает — единственное число. LangGraph и LangChain организуют — множественное число. '+(ending.conclusion?'По явной просьбе автора добавьте короткий вывод без метки «Вывод:». ':'Не добавляйте заключительный абзац, резюме, лозунг, призыв или общую фразу об экономии времени и ресурсов. ')+(ending.question?'По явной просьбе автора добавьте вопрос без метки «Вопрос:». ':'Не добавляйте вопрос аудитории. ')+' От 40 до 700 символов со всеми пробелами, желательно 450–600. Верни ТОЛЬКО сам пост, без JSON, служебных полей, комментариев и поисковых запросов для иллюстрации.';
   const source=items.map(i=>i.text).join('\n');

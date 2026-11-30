@@ -1,10 +1,11 @@
 import {Redis} from '@upstash/redis';
 import {config,RETENTION} from './config.js';
-import type {Draft,Profile,Update} from './types.js';
+import type {Draft,Profile,Update,PendingNote} from './types.js';
 export interface StorePort {
  owner(user:{id:number;username?:string}):Promise<boolean>;
  profile(owner:number):Promise<Profile|null>;saveProfile(owner:number,profile:Profile):Promise<void>;
  draft(id:string):Promise<Draft|null>;saveDraft(draft:Draft):Promise<void>;deleteDraft(id:string,owner:number,profile:Profile):Promise<void>;
+ note(id:string):Promise<PendingNote|null>;saveNote(note:PendingNote):Promise<void>;
  putUpdate(owner:number,update:Update):Promise<void>;nextUpdate(owner:number):Promise<Update|null>;markDone(owner:number,id:number):Promise<void>;
  lock(owner:number,token:string):Promise<boolean>;unlock(owner:number,token:string):Promise<void>;
 }
@@ -23,6 +24,8 @@ export class Store implements StorePort {
  draft(id:string){return this.redis.get<Draft>(this.key(`draft:${id}`));}
  async saveDraft(d:Draft){d.updatedAt=Date.now();await this.redis.set(this.key(`draft:${d.id}`),d,{ex:RETENTION});}
  async deleteDraft(id:string,owner:number,profile:Profile){await this.redis.multi().set(this.key(`profile:${owner}`),profile,{ex:RETENTION}).del(this.key(`draft:${id}`)).exec();}
+ note(id:string){return this.redis.get<PendingNote>(this.key(`note:${id}`));}
+ async saveNote(note:PendingNote){await this.redis.set(this.key(`note:${note.id}`),note,{ex:RETENTION});}
  async putUpdate(owner:number,u:Update){
   if(await this.redis.get(this.key(`done:${u.update_id}`)))return;
   await this.redis.multi().set(this.key(`update:${u.update_id}`),u,{nx:true,ex:7*24*3600}).zadd(this.key(`pending:${owner}`),{score:u.update_id,member:String(u.update_id)}).expire(this.key(`pending:${owner}`),7*24*3600).exec();

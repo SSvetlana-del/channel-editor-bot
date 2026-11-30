@@ -1,3 +1,5 @@
+import {Inbox} from './inbox.js';
+import type {TopicRouterPort} from './topic-router.js';
 import {randomUUID} from 'node:crypto';
 import type {StorePort} from './store.js';
 import type {TelegramPort,Buttons} from './telegram.js';
@@ -9,19 +11,20 @@ import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITO
 import {parseSchedule,displayTime} from './schedule.js';
 import {PhotoDownloadError} from './web.js';
 
-const HELP='Продакт, в черновик\n\nПришлите идею, перешлите сообщения или добавьте фото с пояснением. Можно собрать до восьми материалов в одном черновике. Затем нажмите «Собрать пост».\n\n/new — новый черновик\n/drafts — сохранённые черновики\n/channel @username — подключить канал\n/style — настроить стиль\n/cancel — выйти из ввода правки или даты\n/help — подсказка\n\nДля публикации добавьте бота администратором своего канала с правом отправки сообщений. Без подтверждения бот ничего не публикует. Расписание — по Москве, до семи дней вперёд. Голосовые пока не поддерживаются.';
+const HELP='Продакт, в черновик\n\nПришлите идею, перешлите сообщения или добавьте фото с пояснением. Бот предложит тему каждой заметки; подтвердите её или выберите другую. Неподтверждённые заметки сохраняются отдельно. Можно собрать до восьми материалов в одной теме. Затем нажмите «Собрать пост».\n\n/inbox — заметки без подтверждения\n/new — новая тема\n/drafts — темы и черновики\n/channel @username — подключить канал\n/style — настроить стиль\n/cancel — выйти из ввода правки или даты\n/help — подсказка\n\nДля публикации добавьте бота администратором своего канала с правом отправки сообщений. Без подтверждения бот ничего не публикует. Расписание — по Москве, до семи дней вперёд. Голосовые пока не поддерживаются.';
 function button(text:string,action:string,d:Draft){return {text,callback_data:`${action}:${d.id}:${d.version}`};}
 function keyboard(d:Draft):Buttons{
- if(d.state==='collecting'||d.state==='failed'||d.state==='generating')return [[button('Собрать пост','build',d)],[button('Материалы','sources',d)]];
+ if(d.state==='collecting'||d.state==='failed'||d.state==='generating')return [[button('Собрать пост','build',d)],[button('Материалы','sources',d),button('Название темы','rename',d)]];
  if(d.state==='scheduled')return [[button('Отменить расписание','unschedule',d)],[button('Материалы','sources',d)]];
  if(d.state==='uncertain')return [[button('Уже опубликовано','resolved',d)],[button('Проверено: вернуть в черновики','restore',d)]];
  if(d.state==='published')return [[button('Материалы','sources',d)]];
  if(d.state!=='ready')return [];
- return [[button('Опубликовать','publish',d),button('Отложить','schedule',d)],[button('Внести правку','edit',d),button('Сократить','short',d)],[button('Материалы','sources',d),button('Убрать фото','nophoto',d)]];
+ return [[button('Опубликовать','publish',d),button('Отложить','schedule',d)],[button('Внести правку','edit',d),button('Сократить','short',d)],[button('Заменить фото','photo',d),button('Убрать фото','nophoto',d)],[button('Материалы','sources',d),button('Название темы','rename',d)]];
 }
 function link(d:Draft){return d.channel?.username&&d.messageId?`\nhttps://t.me/${d.channel.username}/${d.messageId}`:'';}
 export class Bot {
- constructor(private store:StorePort,private telegram:TelegramPort,private queue:QueuePort,private editor:EditorPort){}
+ private inbox?:Inbox;
+ constructor(private store:StorePort,private telegram:TelegramPort,private queue:QueuePort,private editor:EditorPort,router?:TopicRouterPort){if(router)this.inbox=new Inbox(store,telegram,router);}
  private async say(owner:number,text:string,buttons?:Buttons){await this.telegram.text(owner,text,buttons);}
  async process(work:Work){
   const original=work.type==='publish'?await this.store.draft(work.id):null;
@@ -55,7 +58,7 @@ export class Bot {
   if(d.state==='published'){await this.say(d.owner,'Опубликовано.'+link(d),keyboard(d));return;}
   if(d.state==='uncertain'){await this.say(d.owner,'Telegram не подтвердил отправку. Пост мог появиться в канале. Проверьте канал перед возвратом черновика — повторная отправка может создать дубликат.',keyboard(d));return;}
   if(d.state==='generating'){await this.say(d.owner,'Предыдущая сборка не завершилась. Материалы сохранены; можно собрать пост заново.',keyboard(d));return;}
-  if(!d.text){await this.say(d.owner,`Черновик ${d.id}: материалов ${d.items.length}/8. Можно добавить ещё или собрать пост.`,keyboard(d));return;}
+  if(!d.text){await this.say(d.owner,`${d.title??`Черновик ${d.id}`}: материалов ${d.items.length}/8. Можно добавить ещё или собрать пост.`,keyboard(d));return;}
   await this.telegram.preview(d.owner,d.text,d.photo,keyboard(d));
   if(d.state==='scheduled')await this.say(d.owner,'Запланировано: '+displayTime(d.publishAt!));
  }
@@ -68,6 +71,8 @@ export class Bot {
   const handled=()=>{p.handledInputs=[...(p.handledInputs??[]),u.update_id].slice(-64);};
   if(u.callback_query){
    try{await this.telegram.callback(u.callback_query.id);}catch{}
+   if(this.inbox&&await this.inbox.callback(owner,p,u))return false;
+   const page=/^draftpage:(\d{1,3})$/.exec(u.callback_query.data??'');if(page){await this.listDrafts(owner,p,Number(page[1]));return false;}
    const match=/^([a-z]+):(d\d+):(\d+)$/.exec(u.callback_query.data??'');if(!match)return false;
    const [,action,id,v]=match;const d=await this.store.draft(id!);
    if(!d||d.owner!==owner||!p.drafts.includes(d.id)){await this.say(owner,'Черновик недоступен. Откройте /drafts.');return false;}
@@ -84,6 +89,7 @@ export class Bot {
    if(action==='build'&&['collecting','failed','generating'].includes(d.state)){await this.build(d,p);return true;}
    if(d.state!=='ready'){await this.say(owner,'Действие недоступно в текущем состоянии черновика. Откройте /drafts.');return false;}
    if(action==='short'){await this.build(d,p,'Сократи текст примерно на треть, сохрани смысл, факты и оговорки.');return true;}
+   if(action==='photo'){p.input={kind:'photo',draft:d.id,version:d.version};await this.store.saveProfile(owner,p);await this.say(owner,'Пришлите фото для этого поста. Текст останется прежним. /cancel — отмена.');return false;}
    if(action==='edit'){p.input={kind:'edit',draft:d.id,version:d.version};await this.store.saveProfile(owner,p);await this.say(owner,'Напишите, что изменить в тексте. /cancel — отмена.');return false;}
    if(action==='nophoto'){delete d.photo;d.suppressPhoto=true;d.version++;await this.store.saveDraft(d);await this.show(d);return false;}
    if(action==='publish'||action==='schedule'){
@@ -110,12 +116,9 @@ export class Bot {
    const info=d.errorDiagnostics;
    await this.say(owner,[`Черновик: ${d.id}`,`Состояние: ${d.state}`,`Код: ${d.error??'ошибки нет'}`,...(info?[`Этап: ${info.task}`,`Причина: ${info.reason}`,...info.issues.map(i=>`${i.path||'(корень)'}: ${i.code}`)]:[])].join('\n'));return false;
   }
-  if(text==='/drafts'){
-   const drafts=(await Promise.all(p.drafts.slice(0,10).map(id=>this.store.draft(id)))).filter((d):d is Draft=>Boolean(d));
-   const labels:Record<Draft['state'],string>={collecting:'материалы',generating:'собирается',ready:'готов',scheduled:'запланирован',publishing:'отправляется',published:'опубликован',uncertain:'проверить отправку',failed:'нужна повторная сборка'};
-   await this.say(owner,drafts.length?'Последние черновики:':'Черновиков пока нет. Пришлите материал.',drafts.map(d=>[button(`${d.id} · ${labels[d.state]} · ${(d.text??d.items[0]?.text??'Фото').slice(0,24)}`,'open',d)]));return false;
-  }
-  if(text==='/new'){const d=await this.newDraft(owner,p,`d${u.update_id}`);if(d)await this.say(owner,'Новый черновик. Пришлите текст, пересланные сообщения или фото с пояснением.',keyboard(d));return false;}
+  if(text==='/drafts'){await this.listDrafts(owner,p);return false;}
+  if(text==='/inbox'&&this.inbox){await this.inbox.list(owner,p);return false;}
+  if(text==='/new'){if(this.inbox){await this.inbox.startTopic(owner,p);return false;}const d=await this.newDraft(owner,p,`d${u.update_id}`);if(d)await this.say(owner,'Новый черновик. Пришлите текст, пересланные сообщения или фото с пояснением.',keyboard(d));return false;}
   if(text.startsWith('/channel ')){
    try{const channel=await this.telegram.channel(text.slice(9).trim(),owner);p.channel=channel;await this.store.saveProfile(owner,p);await this.say(owner,`Подключён канал «${channel.title}». Перед каждой публикацией я запрошу подтверждение.`);}
    catch{await this.say(owner,'Не удалось подключить канал. Проверьте @username или ID, свои права администратора и право бота публиковать сообщения.');}return false;
@@ -131,6 +134,14 @@ export class Bot {
   if(p.input?.kind==='style'){
    if(!text||text.length>2000){await this.say(owner,'Нужно текстовое описание до 2000 символов.');return false;}
    p.style=text;delete p.input;handled();await this.store.saveProfile(owner,p);await this.say(owner,'Стиль сохранён. Он будет использован при следующей сборке или правке.');return false;
+  }
+  if(this.inbox&&p.input?.kind==='topic'){await this.inbox.topicInput(owner,p,u,text);return false;}
+  if(p.input?.kind==='photo'){
+   const input=p.input,d=await this.store.draft(input.draft!);
+   if(!d||d.owner!==owner||!p.drafts.includes(d.id)||d.state!=='ready'||(d.version!==input.version&&d.lastInput!==u.update_id)){delete p.input;await this.store.saveProfile(owner,p);await this.say(owner,'Версия изменилась. Откройте /drafts.');return false;}
+   const photo=m.photo?.at(-1)?.file_id;if(!photo){await this.say(owner,'Ожидаю фото. /cancel — отмена.');return false;}
+   if(d.lastInput!==u.update_id){d.photo={value:photo};d.suppressPhoto=false;d.version++;d.lastInput=u.update_id;await this.store.saveDraft(d);}
+   delete p.input;handled();await this.store.saveProfile(owner,p);await this.show(d);return false;
   }
   if(p.input?.kind==='schedule'||p.input?.kind==='edit'){
    const input=p.input,d=await this.store.draft(input.draft!);
@@ -161,6 +172,8 @@ export class Bot {
   if(text.startsWith('/')){await this.say(owner,'Неизвестная команда. /help — список действий.');return false;}
   const photo=m.photo?.at(-1)?.file_id;if(!text&&!photo){await this.say(owner,'Пришлите текст или фото с подписью.');return false;}
   if(text.length>3000){await this.say(owner,'Для одного материала доступно 3000 символов. Разделите его на несколько сообщений.');return false;}
+  const origin=m.forward_origin?.type==='channel'&&m.forward_origin.chat?.username&&m.forward_origin.message_id?`https://t.me/${m.forward_origin.chat.username}/${m.forward_origin.message_id}`:undefined;
+  if(this.inbox){await this.inbox.receive(owner,p,{id:u.update_id,text,photo,origin});return true;}
   if(d?.state==='ready'&&photo){
    if(d.lastInput!==u.update_id){d.photo={value:photo};d.suppressPhoto=false;d.version++;d.lastInput=u.update_id;await this.store.saveDraft(d);}await this.say(owner,'Фото заменено. Текст сохранён.');await this.show(d);return false;
   }
@@ -172,6 +185,14 @@ export class Bot {
    d.items.push({id:u.update_id,text,photo,origin});d.state='collecting';d.version++;await this.store.saveDraft(d);
   }
   await this.say(owner,`Материал добавлен: ${d.items.length}/8. Пришлите ещё или соберите пост.`,keyboard(d));return false;
+ }
+ private async listDrafts(owner:number,p:Profile,page=0){
+  const drafts=(await Promise.all(p.drafts.slice(page,page+8).map(id=>this.store.draft(id)))).filter((d):d is Draft=>Boolean(d&&d.owner===owner));
+  const labels:Record<Draft['state'],string>={collecting:'материалы',generating:'собирается',ready:'готов',scheduled:'запланирован',publishing:'отправляется',published:'опубликован',uncertain:'проверить отправку',failed:'нужна повторная сборка'};
+  const buttons:Buttons=drafts.map(d=>[button(`${d.title??d.id} · ${labels[d.state]} · ${d.items.length}/8`,'open',d)]);
+  if(page>0)buttons.push([{text:'Назад',callback_data:`draftpage:${Math.max(0,page-8)}`}]);if(page+8<p.drafts.length)buttons.push([{text:'Другие темы',callback_data:`draftpage:${page+8}`}]);
+  if(this.inbox)buttons.push([{text:'Заметки без подтверждения',callback_data:'inboxpage:0'}]);
+  await this.say(owner,drafts.length?'Темы и черновики. ID для удаления: '+drafts.map(d=>`${d.title??'Черновик'} — ${d.id}`).join('; '):'Черновиков пока нет. Пришлите материал.',buttons);
  }
  private async build(d:Draft,p:Profile,revision?:string){
   if(!d.items.length){await this.say(d.owner,'Сначала добавьте материал.');return;}

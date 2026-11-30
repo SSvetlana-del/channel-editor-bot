@@ -2,10 +2,13 @@ import {it,expect,vi} from 'vitest';
 import {Bot} from '../src/bot.js';
 import {TelegramRejected} from '../src/telegram.js';
 import {ServiceError} from '../src/errors.js';
-import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,type Draft,type Profile,type Update,type Work} from '../src/types.js';
+import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,type PendingNote,type Draft,type Profile,type Update,type Work} from '../src/types.js';
 import {PhotoDownloadError} from '../src/web.js';
 import type {StorePort} from '../src/store.js';
 class MemoryStore implements StorePort {
+ notes=new Map<string,PendingNote>();
+ async note(id:string){return structuredClone(this.notes.get(id)??null);}
+ async saveNote(n:PendingNote){this.notes.set(n.id,structuredClone(n));}
  profiles=new Map<number,Profile>();drafts=new Map<string,Draft>();pending=new Map<number,Update[]>();locks=new Set<number>();finished=new Set<number>();failPublished=false;
  async owner(u:{id:number;username?:string}){return u.id===1;}
  async profile(id:number){return structuredClone(this.profiles.get(id)??null);}
@@ -19,11 +22,11 @@ class MemoryStore implements StorePort {
  async lock(owner:number,_token:string){if(this.locks.has(owner))return false;this.locks.add(owner);return true;}
  async unlock(owner:number,_token:string){this.locks.delete(owner);}
 }
-function fixture(){
+function fixture(router?:import('../src/topic-router.js').TopicRouterPort){
  const store=new MemoryStore(),queue={enqueue:vi.fn(async(_work:Work,_when?:number)=>{})};
  const telegram={text:vi.fn(async(_id:number,_text:string,_buttons?:unknown)=>1),preview:vi.fn(async()=>{}),callback:vi.fn(async()=>{}),channel:vi.fn(async()=>({id:-1001234567,title:'Канал продакта',username:'product_channel'})),publish:vi.fn(async()=>77)};
  const editor={build:vi.fn(async(d:Draft,_style:string,_revision?:string)=>({text:'Готовый пост о продуктовом решении с практическим выводом для читателя.',items:d.items,photo:d.photo,notes:[]}))};
- const bot=new Bot(store,telegram,queue,editor);let sequence=1;
+ const bot=new Bot(store,telegram,queue,editor,router);let sequence=1;
  const message=(text:string,extra:Record<string,unknown>={}):Update=>({update_id:sequence++,message:{message_id:1,chat:{id:1,type:'private'},from:{id:1},text,...extra}});
  const click=(action:string,d:Draft):Update=>({update_id:sequence++,callback_query:{id:'callback',from:{id:1},data:`${action}:${d.id}:${d.version}`,message:{message_id:2,chat:{id:1,type:'private'}}}});
  async function send(u:Update){await store.putUpdate(1,u);await bot.process({type:'drain',owner:1,nonce:`test-${u.update_id}`});}
@@ -138,4 +141,68 @@ it('updates the previous two-emoji default style for an existing owner',async()=
 });
 it('migrates the currently saved generic editorial style to the personal product-manager voice',async()=>{
  const f=fixture();await f.store.saveProfile(1,{style:PREVIOUS_EDITORIAL_STYLE,drafts:[]});await f.ready();expect((await f.store.profile(1))?.style).toBe(DEFAULT_STYLE);expect(DEFAULT_STYLE).toContain('первого лица');
+});
+
+function topicFixture(){
+ const router={route:vi.fn(async(item:import('../src/types.js').SourceItem,candidates:import('../src/types.js').TopicCandidate[])=>{
+  const title=/работ|безработиц/.test(item.text)?'Поиск работы':'Сайт-портфолио';
+  return {target:candidates.find(c=>c.title===title)?.id??'new',title,item};
+ })};
+ const f=fixture(router);
+ const action=(data:string)=>{const u=f.message('');delete u.message;u.callback_query={id:'topic',from:{id:1},data,message:{message_id:1,chat:{id:1,type:'private'}}};return u;};
+ async function confirm(id:string){const n=(await f.store.note(id))!;await f.send(action(`route:${id}:${n.suggestion!.target}`));}
+ return {...f,router,action,confirm};
+}
+it('keeps four unconfirmed notes outside posts and groups two independent themes after confirmation',async()=>{
+ const f=topicFixture();
+ for(const text of ['Сайт-портфолио с Codex','Инструменты и реализация: Gradio','Сложности поиска работы','Статистика безработицы https://example.org/stats'])await f.send(f.message(text));
+ expect((await f.store.profile(1))!.drafts).toEqual([]);expect(f.editor.build).not.toHaveBeenCalled();
+ expect((await f.store.note('n2'))!.suggestion!.target).toBe('g1');expect((await f.store.note('n4'))!.suggestion!.target).toBe('g3');
+ // Confirm out of order: virtual themes must still merge into the same two real drafts.
+ for(const id of ['n2','n4','n1','n3'])await f.confirm(id);
+ const p=(await f.store.profile(1))!;expect(p.drafts).toHaveLength(2);expect(p.pendingNotes).toEqual([]);
+ const drafts=await Promise.all(p.drafts.map(id=>f.store.draft(id)));
+ const portfolio=drafts.find(d=>d!.title==='Сайт-портфолио')!,jobs=drafts.find(d=>d!.title==='Поиск работы')!;
+ expect(portfolio.items.map(i=>i.id)).toEqual([1,2]);expect(jobs.items.map(i=>i.id)).toEqual([3,4]);
+ await f.send(f.click('build',portfolio));expect(f.editor.build.mock.calls[0]![0].items).toEqual(portfolio.items);
+ expect(f.editor.build.mock.calls[0]![0].items.some(i=>/безработиц|работы/.test(i.text))).toBe(false);
+ expect((await f.store.note('n1'))!.item).toBeUndefined();expect(f.telegram.publish).not.toHaveBeenCalled();
+});
+it('saves notes when the classifier fails and permits manual named topic selection',async()=>{
+ const f=topicFixture();f.router.route.mockRejectedValueOnce(Error('Giga unavailable'));
+ await f.send(f.message('Моя идея для нового проекта'));expect((await f.store.note('n1'))!.item!.text).toContain('Моя идея');
+ await f.send(f.action('newtopic:n1'));await f.send(f.message('Личный проект'));
+ const d=await f.active();expect(d.title).toBe('Личный проект');expect(d.items).toHaveLength(1);expect((await f.store.profile(1))!.input).toBeUndefined();
+});
+it('does not duplicate a confirmed note when an old confirmation button is pressed again',async()=>{
+ const f=topicFixture();await f.send(f.message('Сайт-портфолио'));await f.confirm('n1');await f.send(f.action('route:n1:g1'));
+ expect((await f.active()).items).toHaveLength(1);expect((await f.store.profile(1))!.drafts).toHaveLength(1);
+});
+it('recovers an interrupted assignment after a draft write without losing or duplicating the note',async()=>{
+ const f=topicFixture();await f.send(f.message('Сайт-портфолио'));const original=f.store.saveProfile.bind(f.store);let fail=true;
+ vi.spyOn(f.store,'saveProfile').mockImplementation(async(id,p)=>{if(fail&&p.groupDrafts){fail=false;throw Error('Redis outage');}await original(id,p);});
+ const click=f.action('route:n1:g1');await expect(f.send(click)).rejects.toThrow('Redis outage');
+ await f.bot.process({type:'drain',owner:1,nonce:'retry'});expect((await f.active()).items).toHaveLength(1);expect((await f.store.note('n1'))!.state).toBe('assigned');
+});
+it('does not resurrect a deleted theme from old pending proposals',async()=>{
+ const f=topicFixture();await f.send(f.message('Сайт-портфолио'));await f.send(f.message('Сайт-портфолио: ещё заметка'));await f.confirm('n1');
+ const d=await f.active();await f.send(f.message('/delete '+d.id));await f.confirm('n2');expect((await f.store.profile(1))!.drafts).toEqual([]);expect((await f.store.note('n2'))!.state).toBe('pending');
+ await f.send(f.action('newtopic:n2'));await f.send(f.message('Портфолио заново'));expect((await f.active()).id).not.toBe(d.id);
+});
+it('invalidates a ready post only after confirming a new source and requires explicit photo replacement',async()=>{
+ const f=topicFixture();await f.send(f.message('Сайт-портфолио'));await f.confirm('n1');await f.send(f.click('build',await f.active()));const before=await f.active();
+ await f.send(f.message('Фото для портфолио',{photo:[{file_id:'new-photo'}]}));expect((await f.active()).version).toBe(before.version);expect((await f.active()).photo).toEqual(before.photo);
+ await f.confirm('n4');expect((await f.active()).state).toBe('collecting');expect((await f.active()).text).toBeUndefined();
+ await f.send(f.click('build',await f.active()));await f.send(f.click('photo',await f.active()));await f.send(f.message('',{photo:[{file_id:'replacement'}]}));
+ expect((await f.active()).photo!.value).toBe('replacement');expect((await f.active()).state).toBe('ready');expect((await f.active()).items).toHaveLength(2);
+});
+it('keeps pending sources out of a scheduled post and rejects foreign note callbacks',async()=>{
+ const f=topicFixture();await f.send(f.message('Сайт-портфолио'));await f.send(f.message('Сайт-портфолио: ещё'));await f.confirm('n1');const d=await f.active();d.state='scheduled';await f.store.saveDraft(d);await f.confirm('n2');
+ expect((await f.store.note('n2'))!.state).toBe('pending');expect((await f.active()).items).toHaveLength(1);
+ await f.store.saveNote({id:'n999',owner:2,state:'pending',item:{id:999,text:'Чужое'}});await f.send(f.action('route:n999:g999'));expect((await f.store.note('n999'))!.state).toBe('pending');
+});
+it('supports named topics, renaming and deleting unconfirmed notes without retaining raw content',async()=>{
+ const f=topicFixture();await f.send(f.message('/new'));await f.send(f.message('Мои исследования'));const d=await f.active();expect(d.title).toBe('Мои исследования');
+ await f.send(f.click('rename',d));await f.send(f.message('Исследования пользователей'));expect((await f.active()).title).toBe('Исследования пользователей');
+ await f.send(f.message('Сайт-портфолио'));const n=[...f.store.notes.values()][0]!;await f.send(f.action('dropnote:'+n.id));expect((await f.store.note(n.id))!.item).toBeUndefined();expect((await f.store.profile(1))!.pendingNotes).toEqual([]);
 });

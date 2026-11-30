@@ -49,7 +49,7 @@ export class Telegram implements TelegramPort {
  async callback(id:string){await this.call('answerCallbackQuery',{callback_query_id:id});}
  async configure(appUrl:string,secret:string){
   const me=await this.call<{username:string}>('getMe',{});
-  await this.call('setMyCommands',{commands:[{command:'new',description:'Новый черновик'},{command:'drafts',description:'Мои черновики'},{command:'channel',description:'Подключить канал'},{command:'style',description:'Стиль публикаций'},{command:'cancel',description:'Отменить ввод'},{command:'help',description:'Как пользоваться'}]});
+  await this.call('setMyCommands',{commands:[{command:'new',description:'Новая тема'},{command:'drafts',description:'Темы и черновики'},{command:'inbox',description:'Заметки без подтверждения'},{command:'channel',description:'Подключить канал'},{command:'style',description:'Стиль публикаций'},{command:'cancel',description:'Отменить ввод'},{command:'help',description:'Как пользоваться'}]});
   await this.call('setWebhook',{url:`${appUrl.replace(/\/$/,'')}/api/webhook`,secret_token:secret,allowed_updates:['message','callback_query'],max_connections:1,drop_pending_updates:false});
   return me.username;
  }
