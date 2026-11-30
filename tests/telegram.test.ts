@@ -1,6 +1,8 @@
 import {it,expect,vi,beforeEach} from 'vitest';
 const f=vi.hoisted(()=>({fetch:vi.fn()}));
-vi.mock('undici',()=>({fetch:f.fetch,EnvHttpProxyAgent:class{}}));
+vi.mock('undici',()=>({fetch:f.fetch,EnvHttpProxyAgent:class{},FormData:globalThis.FormData}));
+vi.mock('../src/web.js',()=>({downloadPhoto:vi.fn()}));
+import {downloadPhoto} from '../src/web.js';
 import {Telegram,TelegramRejected} from '../src/telegram.js';
 const ok=(result:unknown)=>Response.json({ok:true,result});
 beforeEach(()=>vi.resetAllMocks());
@@ -28,4 +30,14 @@ it('retains only the operation and numeric code from a Telegram rejection',async
  f.fetch.mockResolvedValueOnce(Response.json({ok:false,error_code:401,description:'DO_NOT_LOG_SECRET_OR_URL'},{status:401}));
  try{await new Telegram('123:fake').configure('https://editor.example','s'.repeat(48));throw Error('expected failure');}
  catch(e){expect(e).toMatchObject({operation:'getMe',status:401});expect(JSON.stringify(e)).not.toContain('DO_NOT_LOG_SECRET_OR_URL');}
+});
+it('formats the title in both the text preview and channel publication without Markdown',async()=>{
+ f.fetch.mockImplementation(async()=>ok({message_id:1}));const bot=new Telegram('123:fake'),text='💻 Портфолио с Codex\n\nТекст с <угловыми скобками> & примерами.';
+ await bot.preview(1,text,undefined,[]);await bot.publish(-1001234567,text);
+ for(const call of f.fetch.mock.calls){const body=JSON.parse(call[1].body);expect(body.entities).toEqual([{type:'bold',offset:0,length:text.split('\n')[0]!.length}]);expect(body.text).toBe(text);expect(body.parse_mode).toBeUndefined();}
+});
+it('uploads downloaded Wikimedia bytes and includes bold caption entities plus attribution',async()=>{
+ vi.mocked(downloadPhoto).mockResolvedValue({bytes:new Uint8Array([255,216,255,217]),contentType:'image/jpeg'});f.fetch.mockResolvedValueOnce(ok({message_id:1}));
+ const text='💻 Портфолио с Codex\n\nТекст поста.';await new Telegram('123:fake').publish(-1001234567,text,{value:'https://thumb.wikimedia.org/photo.jpg',credit:'Author · CC BY 4.0'});
+ const body=f.fetch.mock.calls[0]![1].body as FormData;expect(body.get('photo')).toBeInstanceOf(Blob);expect(body.get('caption')).toContain('CC BY 4.0');expect(JSON.parse(String(body.get('caption_entities')))).toEqual([{type:'bold',offset:0,length:text.split('\n')[0]!.length}]);expect(f.fetch.mock.calls[0]![1].headers).toBeUndefined();
 });

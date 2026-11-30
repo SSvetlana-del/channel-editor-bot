@@ -5,8 +5,9 @@ import {TelegramRejected} from './telegram.js';
 import type {QueuePort} from './queue.js';
 import type {EditorPort} from './editor.js';
 import {ServiceError} from './errors.js';
-import {DEFAULT_STYLE,type Draft,type Profile,type Update,type Work} from './types.js';
+import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,type Draft,type Profile,type Update,type Work} from './types.js';
 import {parseSchedule,displayTime} from './schedule.js';
+import {PhotoDownloadError} from './web.js';
 
 const HELP='Продакт, в черновик\n\nПришлите идею, перешлите сообщения или добавьте фото с пояснением. Можно собрать до восьми материалов в одном черновике. Затем нажмите «Собрать пост».\n\n/new — новый черновик\n/drafts — сохранённые черновики\n/channel @username — подключить канал\n/style — настроить стиль\n/cancel — выйти из ввода правки или даты\n/help — подсказка\n\nДля публикации добавьте бота администратором своего канала с правом отправки сообщений. Без подтверждения бот ничего не публикует. Расписание — по Москве, до семи дней вперёд. Голосовые пока не поддерживаются.';
 function button(text:string,action:string,d:Draft){return {text,callback_data:`${action}:${d.id}:${d.version}`};}
@@ -62,6 +63,7 @@ export class Bot {
   const actor=u.callback_query?.from??u.message?.from,chat=u.callback_query?.message?.chat??u.message?.chat;
   if(actor?.id!==owner||chat?.type!=='private'||chat.id!==owner)return false;
   const p=await this.store.profile(owner)??{drafts:[],style:DEFAULT_STYLE};
+  if(p.style===LEGACY_DEFAULT_STYLE){p.style=DEFAULT_STYLE;await this.store.saveProfile(owner,p);}
   if(p.handledInputs?.includes(u.update_id))return false;
   const handled=()=>{p.handledInputs=[...(p.handledInputs??[]),u.update_id].slice(-64);};
   if(u.callback_query){
@@ -200,10 +202,10 @@ export class Bot {
   try{
    d.messageId=await this.telegram.publish(d.channel.id,d.text,d.photo);
   }catch(e){
-   d.state=e instanceof TelegramRejected?'ready':'uncertain';d.version++;
+   d.state=e instanceof TelegramRejected||e instanceof PhotoDownloadError?'ready':'uncertain';d.version++;
    if(d.state==='ready'){delete d.scheduleToken;delete d.publishAt;}
    await this.store.saveDraft(d);
-   if(d.state==='uncertain')await this.show(d);else await this.say(d.owner,'Telegram отклонил публикацию. Проверьте права бота и канал; затем подтвердите отправку заново.',keyboard(d));return;
+   if(d.state==='uncertain')await this.show(d);else await this.say(d.owner,e instanceof PhotoDownloadError?'Не удалось загрузить иллюстрацию. Пришлите своё фото или нажмите «Убрать фото», затем подтвердите публикацию.':'Telegram отклонил публикацию. Проверьте права бота и канал; затем подтвердите отправку заново.',keyboard(d));return;
   }
   // Keep the sending checkpoint until the receipt is durably saved.
   d.state='published';d.version++;await this.store.saveDraft(d);await this.say(d.owner,'Опубликовано.'+link(d));

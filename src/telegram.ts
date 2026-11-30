@@ -1,11 +1,13 @@
-import {fetch,EnvHttpProxyAgent} from 'undici';
+import {fetch,EnvHttpProxyAgent,FormData} from 'undici';
 import type {Channel,Photo} from './types.js';
+import {postEntities} from './post-format.js';
+import {downloadPhoto} from './web.js';
 const dispatcher=process.env.HTTPS_PROXY||process.env.HTTP_PROXY?new EnvHttpProxyAgent():undefined;
 export type Buttons={text:string;callback_data:string}[][];
 export class TelegramRejected extends Error {constructor(public operation='unknown',public status?:number){super('Telegram rejected operation');}}
 export class TelegramUnavailable extends Error {constructor(public operation:string,public reason:'timeout'|'network'|'invalid_response'){super('Telegram connection failed');}}
 export interface TelegramPort {
- text(chat:number,text:string,buttons?:Buttons):Promise<number>;preview(chat:number,text:string,photo:Photo|undefined,buttons:Buttons):Promise<void>;
+ text(chat:number,text:string,buttons?:Buttons,boldHeading?:boolean):Promise<number>;preview(chat:number,text:string,photo:Photo|undefined,buttons:Buttons):Promise<void>;
  publish(channel:number,text:string,photo?:Photo):Promise<number>;channel(target:string,owner:number):Promise<Channel>;
  callback(id:string):Promise<void>;
 }
@@ -13,7 +15,7 @@ export class Telegram implements TelegramPort {
  constructor(private token:string){}
  private async call<T>(method:string,data:unknown):Promise<T>{
   let response;
-  try{response=await fetch(`https://api.telegram.org/bot${this.token}/${method}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(15000),dispatcher});}
+  try{response=await fetch(`https://api.telegram.org/bot${this.token}/${method}`,{method:'POST',headers:data instanceof FormData?undefined:{'Content-Type':'application/json'},body:data instanceof FormData?data:JSON.stringify(data),signal:AbortSignal.timeout(15000),dispatcher});}
   catch(e){throw new TelegramUnavailable(method,e instanceof Error&&['TimeoutError','AbortError'].includes(e.name)?'timeout':'network');}
   let result:{ok?:boolean;result:T;error_code?:number};
   try{result=await response.json() as typeof result;}catch{throw new TelegramUnavailable(method,'invalid_response');}
@@ -21,12 +23,18 @@ export class Telegram implements TelegramPort {
   if(!result.ok)throw new TelegramRejected(method,typeof result.error_code==='number'?result.error_code:response.status);
   return result.result;
  }
- async text(chat:number,text:string,buttons?:Buttons){const m=await this.call<{message_id:number}>('sendMessage',{chat_id:chat,text,reply_markup:buttons?{inline_keyboard:buttons}:undefined,link_preview_options:{is_disabled:true}});return m.message_id;}
- async preview(chat:number,text:string,photo:Photo|undefined,buttons:Buttons){
-  if(photo)await this.call('sendPhoto',{chat_id:chat,photo:photo.value,caption:caption(text,photo),reply_markup:{inline_keyboard:buttons}});
-  else await this.text(chat,text,buttons);
+ async text(chat:number,text:string,buttons?:Buttons,boldHeading=false){const m=await this.call<{message_id:number}>('sendMessage',{chat_id:chat,text,...(boldHeading?{entities:postEntities(text)}:{}),reply_markup:buttons?{inline_keyboard:buttons}:undefined,link_preview_options:{is_disabled:true}});return m.message_id;}
+ private async photo(chat:number,text:string,photo:Photo,buttons?:Buttons){
+  const body={chat_id:chat,photo:photo.value,caption:caption(text,photo),caption_entities:postEntities(text),reply_markup:buttons?{inline_keyboard:buttons}:undefined};
+  if(!photo.value.startsWith('https://'))return this.call<{message_id:number}>('sendPhoto',body);
+  const file=await downloadPhoto(photo.value),form=new FormData();form.set('chat_id',String(chat));form.set('caption',body.caption);form.set('caption_entities',JSON.stringify(body.caption_entities));if(body.reply_markup)form.set('reply_markup',JSON.stringify(body.reply_markup));form.set('photo',new Blob([Uint8Array.from(file.bytes).buffer],{type:file.contentType}),file.contentType==='image/png'?'illustration.png':'illustration.jpg');
+  return this.call<{message_id:number}>('sendPhoto',form);
  }
- async publish(channel:number,text:string,photo?:Photo){const result=await this.call<{message_id:number}>(photo?'sendPhoto':'sendMessage',photo?{chat_id:channel,photo:photo.value,caption:caption(text,photo)}:{chat_id:channel,text,link_preview_options:{is_disabled:true}});return result.message_id;}
+ async preview(chat:number,text:string,photo:Photo|undefined,buttons:Buttons){
+  if(photo)await this.photo(chat,text,photo,buttons);
+  else await this.text(chat,text,buttons,true);
+ }
+ async publish(channel:number,text:string,photo?:Photo){const result=photo?await this.photo(channel,text,photo):await this.call<{message_id:number}>('sendMessage',{chat_id:channel,text,entities:postEntities(text),link_preview_options:{is_disabled:true}});return result.message_id;}
  async channel(target:string,owner:number){
   if(!/^@[A-Za-z][A-Za-z0-9_]{4,31}$|^-100\d{5,}$/.test(target))throw new Error('Нужен @username канала или его числовой ID.');
   const chat=await this.call<{id:number;type:string;title:string;username?:string}>('getChat',{chat_id:target});

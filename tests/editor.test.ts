@@ -3,13 +3,14 @@ vi.mock('../src/gigachat.js',()=>({gigaJSON:vi.fn(),gigaText:vi.fn()}));
 vi.mock('../src/web.js',()=>({enrich:vi.fn(),illustration:vi.fn()}));
 import {gigaJSON,gigaText} from '../src/gigachat.js';
 import {enrich,illustration} from '../src/web.js';
+import {formatPost} from '../src/post-format.js';
 import {Editor} from '../src/editor.js';
 import {DEFAULT_STYLE,type Draft} from '../src/types.js';
 const draft:Draft={id:'d1',owner:1,state:'collecting',createdAt:1,updatedAt:1,version:1,items:[{id:1,text:'Команда заранее выбирает метрику и фиксирует критерий остановки эксперимента.'}]};
 const text='Выберите метрику до запуска\n\nЗаранее договоритесь, по какому показателю оцените эксперимент.';
 beforeEach(()=>{vi.resetAllMocks();vi.mocked(enrich).mockImplementation(async items=>({items:items.map(i=>({...i,links:i.links??[]})),notes:[]}));vi.mocked(gigaText).mockResolvedValue(text);vi.mocked(gigaJSON).mockResolvedValueOnce({grounded:true,reason:''}).mockResolvedValue({imageQuery:'product experiment'});});
 it('checks the generated post against original materials before returning the preview',async()=>{
- const result=await new Editor().build(draft,DEFAULT_STYLE);expect(result.text).toBe(text);expect(gigaJSON).toHaveBeenCalledTimes(2);expect(vi.mocked(gigaJSON).mock.calls[0]?.[1]).toMatchObject({text,materials:[{text:draft.items[0]!.text}]});expect(gigaText).toHaveBeenCalledTimes(1);
+ const result=await new Editor().build(draft,DEFAULT_STYLE);expect(result.text).toBe(formatPost(text,draft.items[0]!.text));expect(gigaJSON).toHaveBeenCalledTimes(1);expect(vi.mocked(gigaJSON).mock.calls[0]?.[1]).toMatchObject({text:formatPost(text,draft.items[0]!.text),materials:[{text:draft.items[0]!.text}]});expect(gigaText).toHaveBeenCalledTimes(1);
 });
 it('rejects unsupported metrics or invented personal experience before publication',async()=>{
  vi.mocked(gigaJSON).mockReset().mockResolvedValueOnce({grounded:false,reason:'Invented metric'});
@@ -33,16 +34,24 @@ it('handles a post about research with quotes and paragraphs without a writer JS
  const source='Почему “нет времени на исследования” — самая дорогая экономия\n\n«Давайте быстрее сделаем» может оказаться кредитом: после запуска приходится переделывать решение.';
  const output='«Нет времени на исследования» — дорогая экономия\n\nПроверка предположений до разработки помогает заметить, какое решение не стоит строить. Так команда может сократить объём будущих переделок.';
  vi.mocked(gigaText).mockResolvedValue(output);const result=await new Editor().build({...draft,items:[{id:1,text:source}],suppressPhoto:true},DEFAULT_STYLE);
- expect(result.text).toBe(output);expect(gigaText).toHaveBeenCalledWith(expect.stringContaining('без JSON'),expect.objectContaining({materials:[expect.objectContaining({text:source})]}));
+ expect(result.text).toBe(formatPost(output,source));expect(gigaText).toHaveBeenCalledWith(expect.stringContaining('без JSON'),expect.objectContaining({materials:[expect.objectContaining({text:source})]}));
 });
 it('rewrites an overly long plain-text reply once without truncating it mechanically',async()=>{
  vi.mocked(gigaText).mockReset().mockResolvedValueOnce('x'.repeat(900)).mockResolvedValueOnce(text);const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);
- expect(result.text).toBe(text);expect(gigaText).toHaveBeenCalledTimes(2);expect(vi.mocked(gigaText).mock.calls[1]?.[1]).toMatchObject({previousAttempt:'x'.repeat(900)});
+ expect(result.text).toBe(formatPost(text,draft.items[0]!.text));expect(gigaText).toHaveBeenCalledTimes(2);expect(vi.mocked(gigaText).mock.calls[1]?.[1]).toMatchObject({previousAttempt:formatPost('x'.repeat(900),draft.items[0]!.text)});
 });
 it('preserves the material and fails explicitly if the bounded rewrite is still invalid',async()=>{
  vi.mocked(gigaText).mockResolvedValue('x'.repeat(900));await expect(new Editor().build(draft,DEFAULT_STYLE)).rejects.toMatchObject({code:'EDITOR_TEXT_INVALID',diagnostics:{task:'editor_text',issues:[{path:'text',code:'too_long'}]}});expect(gigaText).toHaveBeenCalledTimes(2);expect(gigaJSON).not.toHaveBeenCalled();
 });
-it('returns the checked post when the optional image-query JSON is invalid',async()=>{
- vi.mocked(gigaJSON).mockReset().mockResolvedValueOnce({grounded:true,reason:''}).mockRejectedValueOnce({code:'GIGA_INVALID_JSON_ILLUSTRATION_QUERY'});
- const result=await new Editor().build(draft,DEFAULT_STYLE);expect(result.text).toBe(text);expect(result.photo).toBeUndefined();expect(result.notes.join(' ')).toContain('Текст готов');expect(illustration).not.toHaveBeenCalled();
+it('uses topic keywords for images without asking the model for another JSON reply',async()=>{
+ const result=await new Editor().build(draft,DEFAULT_STYLE);expect(result.text).toBe(formatPost(text,draft.items[0]!.text));expect(gigaJSON).toHaveBeenCalledTimes(1);expect(gigaText).toHaveBeenCalledTimes(1);expect(illustration).toHaveBeenCalledWith('data analysis computer');
+});
+it('preserves the checked post if the optional plain image query fails for an unknown topic',async()=>{
+ const d={...draft,items:[{id:1,text:'Вечерняя прогулка помогает переключиться после насыщенного дня.'}]};
+ vi.mocked(gigaText).mockReset().mockResolvedValueOnce('Вечерняя прогулка\n\nПосле насыщенного дня полезно переключиться и немного пройтись.').mockRejectedValueOnce(Error('image query unavailable'));
+ const result=await new Editor().build(d,DEFAULT_STYLE);expect(result.text).toContain('Вечерняя прогулка');expect(result.notes.join(' ')).toContain('Текст готов');expect(illustration).not.toHaveBeenCalled();
+});
+
+it('keeps the checked post if the photo provider unexpectedly throws',async()=>{
+ vi.mocked(illustration).mockRejectedValueOnce(Error('provider failed'));const result=await new Editor().build(draft,DEFAULT_STYLE);expect(result.text).toContain('Выберите метрику');expect(result.notes.join(' ')).toContain('Текст готов');
 });

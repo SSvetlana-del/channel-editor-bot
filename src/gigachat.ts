@@ -50,9 +50,10 @@ async function complete(system:string,input:unknown,extra:Record<string,unknown>
  const reply=z.object({choices:z.array(z.object({message:z.object({content:z.string().nullable().optional(),function_call:z.object({name:z.string(),arguments:z.unknown()}).optional()}),finish_reason:z.string().optional()})).min(1)}).parse(result.data).choices[0]!;
  return {...reply,requestId:result.requestId,base:result.base};
 }
-export async function gigaText(system:string,input:unknown):Promise<string>{
- const budget:GigaRequestBudget={deadline:Date.now()+40000,timeoutMs:30000,timeoutRetriesLeft:0};
- const reply=await complete(system,input,{function_call:'none',max_tokens:1200},budget);
+export async function gigaText(system:string,input:unknown,options?:{budgetMs?:number;maxTokens?:number}):Promise<string>{
+ const timeout=options?.budgetMs??40000;
+ const budget:GigaRequestBudget={deadline:Date.now()+timeout,timeoutMs:Math.min(30000,timeout),timeoutRetriesLeft:0};
+ const reply=await complete(system,input,{function_call:'none',max_tokens:options?.maxTokens??1200},budget);
  if(reply.finish_reason==='blacklist')throw new ServiceError('GIGA_OUTPUT_BLOCKED','Гигачат отклонил обработку материала. Исходники сохранены.');
  if(reply.finish_reason==='length')throw new ServiceError('EDITOR_TEXT_TRUNCATED','Ответ редактора оборвался. Материалы сохранены; можно собрать пост заново.');
  if(reply.message.function_call||!reply.message.content?.trim())throw new ServiceError('EDITOR_TEXT_EMPTY','Редактор не вернул текст поста. Материалы сохранены.');
