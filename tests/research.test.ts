@@ -14,14 +14,14 @@ it('parses discovery results without treating snippets as evidence',()=>{
  expect(parseSearchResults('<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2F">Текст</a>','html')).toEqual([{title:'Текст',url:'https://a.example/'}]);
 });
 it('uses only read pages as research and deduplicates results',async()=>{
- const result=await new Researcher().gather(draft);expect(result.sources).toHaveLength(1);expect(result.sources[0]!.text).toContain('прочитанная страница');expect(result.sources[0]!.text).not.toContain('СНИППЕТ');expect(readArticleRecord).toHaveBeenCalledTimes(1);expect(result.sources[0]!.publishedAt).toBe('2026-01-10T00:00:00.000Z');
+ const result=await new Researcher().gather(draft);expect(result.sources).toHaveLength(1);expect(result.sources[0]!.text).toContain('прочитанная страница');expect(result.sources[0]!.text).not.toContain('СНИППЕТ');expect(readArticleRecord).toHaveBeenCalled();expect(result.sources[0]!.publishedAt).toBe('2026-01-10T00:00:00.000Z');
 });
 it('returns an honest warning instead of made-up facts when search or reading fails',async()=>{
- f.fetch.mockRejectedValue(Error('Provider down'));const r=await new Researcher().gather(draft);expect(r.sources).toEqual([]);expect(r.warning).toContain('Не удалось');
+ f.fetch.mockRejectedValue(Error('Provider down'));vi.mocked(readArticleRecord).mockRejectedValue(Error('Unreadable'));const r=await new Researcher().gather(draft);expect(r.sources).toEqual([]);expect(r.warning).toContain('только по вашим материалам');
  f.fetch.mockResolvedValue(new Response('<rss><channel><item><title>Codex портфолио</title><link>https://a.example/</link></item></channel></rss>'));vi.mocked(readArticleRecord).mockRejectedValue(Error('Unreadable'));expect((await new Researcher().gather(draft)).sources).toEqual([]);
 });
 it('rejects future-dated and unrelated pages',async()=>{
- vi.mocked(readArticleRecord).mockResolvedValueOnce({url:'https://docs.example.org/codex',title:'Codex сайт портфолио',text:'Описание OpenAI Codex и сайта',publishedAt:'2099-01-01T00:00:00Z'});expect((await new Researcher().gather(draft)).sources).toEqual([]);
+ vi.mocked(readArticleRecord).mockResolvedValue({url:'https://docs.example.org/codex',title:'Codex сайт портфолио',text:'Описание OpenAI Codex и сайта',publishedAt:'2099-01-01T00:00:00Z'});expect((await new Researcher().gather(draft)).sources).toEqual([]);
  vi.mocked(readArticleRecord).mockResolvedValue({url:'https://docs.example.org/other',title:'Кулинария',text:'Совершенно другая тема',publishedAt:undefined});expect((await new Researcher().gather(draft)).sources).toEqual([]);
 });
 it('reuses research on revisions but invalidates it when topic, sources or format change',async()=>{
@@ -34,6 +34,16 @@ it('recognizes Brave links as discovery only, including confirmation links',()=>
  expect(parseSearchResults(page,'brave')).toEqual([{url:'https://search.brave.com/go/v1/test',title:'OpenAI Codex'}]);
 });
 it('excludes search-engine pages and an unrelated template sharing the Codex name',async()=>{
- vi.mocked(readArticleRecord).mockResolvedValueOnce({url:'https://search.brave.com/go/test',title:'Brave Search',text:'Codex portfolio website',publishedAt:undefined});expect((await new Researcher().gather(draft)).sources).toEqual([]);
+ vi.mocked(readArticleRecord).mockResolvedValue({url:'https://search.brave.com/go/test',title:'Brave Search',text:'Codex portfolio website',publishedAt:undefined});expect((await new Researcher().gather(draft)).sources).toEqual([]);
  vi.mocked(readArticleRecord).mockResolvedValue({url:'https://framer.example.org/codex',title:'Codex portfolio website template',text:'Codex website portfolio шаблон для дизайнера',publishedAt:undefined});expect((await new Researcher().gather(draft)).sources).toEqual([]);
+});
+it('uses supplied already-read links even when search providers fail',async()=>{
+ f.fetch.mockRejectedValue(Error('Provider down'));vi.mocked(readArticleRecord).mockRejectedValue(Error('Unavailable'));
+ const r=await new Researcher().gather({...draft,title:'Исследования',items:[{id:1,text:'Статья об исследованиях',links:[{url:'https://source.example.org/research',text:'Подробный материал об исследованиях: методика, ограничения и примеры применения в продуктовой работе.'}]}]});expect(r.sources).toHaveLength(1);expect(r.diagnostics!.provided).toBe(1);expect(r.warning).toBeUndefined();
+});
+it('uses official reference pages as a real reading fallback when search is blocked',async()=>{
+ f.fetch.mockRejectedValue(Error('Provider down'));const r=await new Researcher().gather(draft);expect(r.sources.length).toBeGreaterThan(0);expect(r.warning).toBeUndefined();expect(r.diagnostics!.providers.every(p=>p.status==='UNAVAILABLE')).toBe(true);
+});
+it('keeps original topic keywords and English Codex discovery even when the model gives only Russian queries',async()=>{
+ vi.mocked(gigaText).mockResolvedValue('создание сайтов без программирования\nсборка портфолио для продакта');await new Researcher().gather(draft);const calls=f.fetch.mock.calls.map(c=>decodeURIComponent(String(c[0])).replace(/\+/g,' ')).join('\n');expect(calls).toContain('OpenAI Codex website portfolio documentation');expect(calls).toContain('Codex сайт портфолио');
 });

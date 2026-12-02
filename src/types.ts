@@ -1,11 +1,12 @@
 export type PostFormat="author"|"news";
 export interface ResearchSource {url:string;title:string;text:string;publishedAt?:string;accessedAt:string}
-export interface ResearchResult {sources:ResearchSource[];searchedAt:string;key:string;warning?:string}
+export interface ResearchDiagnostics {providers:{name:string;status:string;found:number}[];candidates:number;read:number;rejected:Record<string,number>;provided:number}
+export interface ResearchResult {diagnostics?:ResearchDiagnostics;sources:ResearchSource[];searchedAt:string;key:string;warning?:string}
 export interface SourceItem {id:number;text:string;photo?:string;origin?:string;links?:{url:string;text:string}[]}
 export interface Channel {id:number;title:string;username?:string}
 export interface Photo {value:string;credit?:string;attributionOptional?:boolean}
 export type DraftState='collecting'|'generating'|'ready'|'scheduled'|'publishing'|'published'|'uncertain'|'failed';
-export interface Draft {id:string;owner:number;title?:string;postFormat?:PostFormat;previousPostFormat?:PostFormat;angle?:string;research?:ResearchResult;createdAt:number;updatedAt:number;version:number;state:DraftState;items:SourceItem[];text?:string;photo?:Photo;suppressPhoto?:boolean;endingPreference?:{conclusion:boolean;question:boolean};channel?:Channel;publishAt?:number;scheduleToken?:string;messageId?:number;error?:string;errorDiagnostics?:import('./errors.js').FailureDiagnostics;lastInput?:number}
+export interface Draft {id:string;owner:number;title?:string;postFormat?:PostFormat;previousPostFormat?:PostFormat;angle?:string;research?:ResearchResult;createdAt:number;updatedAt:number;version:number;state:DraftState;items:SourceItem[];text?:string;photo?:Photo;imageHistory?:string[];suppressPhoto?:boolean;endingPreference?:{conclusion:boolean;question:boolean};channel?:Channel;publishAt?:number;scheduleToken?:string;messageId?:number;error?:string;errorDiagnostics?:import('./errors.js').FailureDiagnostics;lastInput?:number}
 export interface Profile {active?:string;drafts:string[];style:string;channel?:Channel;handledInputs?:number[];pendingNotes?:string[];groupDrafts?:Record<string,string>;lastCollected?:string;topicFocus?:string;input?:{kind:'edit'|'style'|'schedule'|'topic'|'photo'|'brief';draft?:string;version?:number;note?:string}}
 export interface PendingNote {id:string;owner:number;state:'pending'|'assigned'|'discarded';item?:SourceItem;suggestion?:{target:string;title:string};assignedDraft?:string;routingError?:string}
 export interface TopicCandidate {id:string;title:string;sample:string}

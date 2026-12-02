@@ -1,5 +1,6 @@
 import {lookup} from 'node:dns/promises';
 import {fetch,EnvHttpProxyAgent} from 'undici';
+import {imageIdentity} from './image-request.js';
 import {load} from 'cheerio';
 import type {Photo,SourceItem} from './types.js';
 const dispatcher=process.env.HTTPS_PROXY||process.env.HTTP_PROXY?new EnvHttpProxyAgent():undefined;
@@ -38,7 +39,8 @@ export async function readArticleRecord(url:string){
  for(let n=0;n<4;n++){
   const checked=await publicURL(current);const r=await fetch(checked,{redirect:'manual',signal,dispatcher,headers:{'User-Agent':'ProductDraftEditor/1.0'}});
   if([301,302,303,307,308].includes(r.status)){const next=r.headers.get('location');await r.body?.cancel();if(!next)throw Error('Invalid redirect');current=new URL(next,checked).href;continue;}
-  if(!r.ok||!r.body||!/^text\/(?:html|plain)/i.test(r.headers.get('content-type')??'')){await r.body?.cancel();throw Error('Unreadable source');}
+  if(!r.ok){await r.body?.cancel();throw Error('HTTP_'+r.status);}
+  if(!r.body||!/^text\/(?:html|plain)/i.test(r.headers.get('content-type')??'')){await r.body?.cancel();throw Error('CONTENT_TYPE');}
   if(Number(r.headers.get('content-length')??0)>1000000){await r.body.cancel();throw Error('Source too large');}
   const reader=r.body.getReader();let length=0;const parts:Uint8Array[]=[];
   try{for(;;){const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>1000000)throw Error('Source too large');parts.push(value);}}finally{await reader.cancel();}
@@ -67,7 +69,7 @@ export async function enrich(items:SourceItem[]){
   return {...item,links:[...(item.links??[]),...read.filter((l):l is {url:string;text:string}=>l!==null)]};
  }));return {items:result,notes};
 }
-export async function illustration(query:string):Promise<Photo|undefined>{
+export async function illustration(query:string,excluded:string[]=[]):Promise<Photo|undefined>{
  if(!query.trim())return;
  try{
   const url='https://commons.wikimedia.org/w/api.php?'+new URLSearchParams({action:'query',format:'json',generator:'search',gsrsearch:query,gsrnamespace:'6',gsrlimit:'10',prop:'imageinfo',iiprop:'url|mime|extmetadata',iiurlwidth:'1200'});
@@ -81,6 +83,7 @@ export async function illustration(query:string):Promise<Photo|undefined>{
    const image=new URL(i.thumburl??i.url??'https://invalid/'),source=new URL(i.descriptionurl??'https://invalid/');
    if(image.protocol!=='https:'||!IMAGE_HOSTS.has(image.hostname)||source.protocol!=='https:'||source.hostname!=='commons.wikimedia.org')continue;
    for(const param of ['utm_source','utm_campaign','utm_content'])image.searchParams.delete(param);
+   if(excluded.some(old=>imageIdentity(old)===imageIdentity(image.href)))continue;
    const author=load(m?.Artist?.value??m?.Credit?.value??'Wikimedia Commons').text().replace(/\s+/g,' ').trim();if(author.length>160)continue;
    const sourceLink=p.pageid&&Number.isSafeInteger(p.pageid)&&p.pageid>0?`https://commons.wikimedia.org/?curid=${p.pageid}`:source.href;
    const credit=`Иллюстрация: ${author} · ${license}\n${sourceLink}`;if(credit.length>300)continue;

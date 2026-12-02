@@ -3,7 +3,7 @@ import {Bot} from '../src/bot.js';
 import {TopicRouter} from '../src/topic-router.js';
 import {TelegramRejected,TelegramUnavailable} from '../src/telegram.js';
 import {ServiceError} from '../src/errors.js';
-import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,PREVIOUS_FORMAT_STYLE,type PendingNote,type Draft,type Profile,type Update,type Work} from '../src/types.js';
+import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,PREVIOUS_FORMAT_STYLE,type Photo,type PendingNote,type Draft,type Profile,type Update,type Work} from '../src/types.js';
 import {PhotoDownloadError} from '../src/web.js';
 import type {StorePort} from '../src/store.js';
 class MemoryStore implements StorePort {
@@ -26,7 +26,7 @@ class MemoryStore implements StorePort {
 function fixture(router?:import('../src/topic-router.js').TopicRouterPort){
  const store=new MemoryStore(),queue={enqueue:vi.fn(async(_work:Work,_when?:number)=>{})};
  const telegram={text:vi.fn(async(_id:number,_text:string,_buttons?:unknown)=>1),preview:vi.fn(async()=>{}),callback:vi.fn(async()=>{}),channel:vi.fn(async()=>({id:-1001234567,title:'Канал продакта',username:'product_channel'})),publish:vi.fn(async()=>77)};
- const editor={build:vi.fn(async(d:Draft,_style:string,_revision?:string)=>({text:'Готовый пост о продуктовом решении с практическим выводом для читателя.',items:d.items,photo:d.photo,notes:[]}))};
+ const editor={replacePhoto:vi.fn(async(_d:Draft,_request?:string):Promise<Photo|undefined>=>({value:'new-photo'})),build:vi.fn(async(d:Draft,_style:string,_revision?:string)=>({text:'Готовый пост о продуктовом решении с практическим выводом для читателя.',items:d.items,photo:d.photo,notes:[]}))};
  const bot=new Bot(store,telegram,queue,editor,router);let sequence=1;
  const message=(text:string,extra:Record<string,unknown>={}):Update=>({update_id:sequence++,message:{message_id:1,chat:{id:1,type:'private'},from:{id:1},text,...extra}});
  const click=(action:string,d:Draft):Update=>({update_id:sequence++,callback_query:{id:'callback',from:{id:1},data:`${action}:${d.id}:${d.version}`,message:{message_id:2,chat:{id:1,type:'private'}}}});
@@ -267,4 +267,19 @@ it('restores the previous draft format with its usable text if regeneration in a
 it('migrates the former optional-question default while preserving explicit custom style settings',async()=>{
  const f=fixture();await f.store.saveProfile(1,{style:PREVIOUS_FORMAT_STYLE,drafts:[]});await f.send(f.message('/help'));expect((await f.store.profile(1))!.style).toBe(DEFAULT_STYLE);expect(DEFAULT_STYLE).toContain('только по прямой просьбе');
  const custom='Мой индивидуальный стиль канала';await f.store.saveProfile(1,{style:custom,drafts:[]});await f.send(f.message('/help'));expect((await f.store.profile(1))!.style).toBe(custom);
+});
+it('routes the reported request to image replacement rather than rewriting the post',async()=>{
+ const f=fixture(),old=await f.ready();old.photo={value:'old-photo'};await f.store.saveDraft(old);await f.send(f.click('photo',old));await f.send(f.click('edit',old));await f.send(f.message('найди другую картинку для поста'));
+ const result=await f.active();expect(result.text).toBe(old.text);expect(result.photo!.value).toBe('new-photo');expect(result.imageHistory).toContain('old-photo');expect(f.editor.build).toHaveBeenCalledTimes(1);expect(f.editor.replacePhoto).toHaveBeenCalledTimes(1);
+});
+it('offers automatic replacement from the photo picker and rejects the same photo as a new result',async()=>{
+ const f=fixture(),old=await f.ready();old.photo={value:'old-photo'};await f.store.saveDraft(old);await f.send(f.click('photo',old));expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Найти другое изображение');
+ f.editor.replacePhoto.mockResolvedValueOnce({value:'old-photo'});const previews=f.telegram.preview.mock.calls.length;await f.send(f.click('autoimage',old));expect((await f.active()).photo!.value).toBe('old-photo');expect(f.telegram.preview).toHaveBeenCalledTimes(previews);expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Не удалось найти другое');
+});
+it('accepts a photo search request while waiting for a manual upload',async()=>{
+ const f=fixture(),old=await f.ready();await f.send(f.click('photo',old));await f.send(f.message('Подбери другое изображение'));expect((await f.active()).photo!.value).toBe('new-photo');expect((await f.store.profile(1))!.input).toBeUndefined();expect(f.editor.build).toHaveBeenCalledTimes(1);
+});
+it('exposes source diagnostics and supports an explicit research retry',async()=>{
+ const f=fixture(),old=await f.ready();old.research={key:'test',searchedAt:'2026-12-02',sources:[],diagnostics:{providers:[{name:'brave',status:'HTTP_403',found:0}],candidates:0,read:0,rejected:{},provided:0}};await f.store.saveDraft(old);
+ await f.send(f.message('/debug'));expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('HTTP_403');await f.send(f.click('retryresearch',old));expect(f.editor.build.mock.calls.at(-1)![0].research).toBeUndefined();
 });

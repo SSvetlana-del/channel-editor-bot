@@ -26,3 +26,6 @@ it('rejects redirects away from the image host allowlist',async()=>{
 it('does not select images requiring attribution for a caption without source text',async()=>{
  f.fetch.mockResolvedValueOnce(metadata('attribution','CC BY-SA 4.0'));expect(await illustration('query')).toBeUndefined();expect(f.fetch).toHaveBeenCalledTimes(1);
 });
+it('excludes the current Commons image before downloading it, regardless of thumbnail width',async()=>{
+ f.fetch.mockResolvedValueOnce(metadata('excluded'));expect(await illustration('laptop',[picture('excluded').replace('1280px','1200px')])).toBeUndefined();expect(f.fetch).toHaveBeenCalledTimes(1);
+});

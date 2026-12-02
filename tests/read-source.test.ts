@@ -22,3 +22,6 @@ it('checks the target address again when resolving a search confirmation page',a
  f.fetch.mockResolvedValueOnce(html('<a href="https://private.example/">Continue</a>'));
  await expect(readArticleRecord('https://search.brave.com/go/v1/example')).rejects.toThrow('Private');expect(f.fetch).toHaveBeenCalledTimes(1);
 });
+it('retains the numeric access failure without including response bodies or credentials',async()=>{
+ f.fetch.mockResolvedValueOnce(new Response('PRIVATE_RESPONSE',{status:403}));await expect(readArticleRecord('https://docs.example.org/guide')).rejects.toThrow('HTTP_403');
+});

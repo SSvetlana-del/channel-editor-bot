@@ -1,6 +1,6 @@
 export interface FailureDiagnostics {task:string;reason:string;factIssues?:string[];issues:{code:string;path:string;received?:string}[];selection?:{sources:number;candidates:number;eligible:number;accepted:number;rejected:number;unavailable:number;pending:number}}
 export class ServiceError extends Error {
- constructor(public code:string,public hint:string,public diagnostics?:FailureDiagnostics){super(hint);this.name='ServiceError';}
+ constructor(public code:string,public hint:string,public diagnostics?:FailureDiagnostics,public research?:import('./types.js').ResearchResult){super(hint);this.name='ServiceError';}
 }
 export class ConfigurationError extends Error {
  constructor(public fields:string[],public problems:Record<string,string>={}){super('Invalid application configuration');this.name='ConfigurationError';}

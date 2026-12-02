@@ -154,3 +154,12 @@ it('removes the reported author ending without changing the last substantive par
  vi.mocked(gigaText).mockResolvedValue(body);const result=await new Editor().build({...draft,postFormat:'author',suppressPhoto:true},DEFAULT_STYLE);
  expect(result.text).toContain('можете вносить коррективы.');expect(result.text).not.toContain('Вывод/Вопрос');expect(result.text).not.toContain('требует наибольшего внимания');expect(result.endingPreference).toEqual({conclusion:false,question:false});
 });
+it('does not repeat the unavailable-research warning on a cached revision of the same draft',async()=>{
+ vi.mocked(gigaJSON).mockReset().mockResolvedValue({grounded:true});const research={key:'test',searchedAt:'2026-12-02',sources:[],warning:'Черновик подготовлен только по вашим материалам'};const gather=vi.fn(async()=>research);
+ const source={...draft,items:[{id:1,text:'Подробные авторские материалы о том, как выбирать метрику до запуска эксперимента и согласовывать критерии остановки.'}],suppressPhoto:true};
+ const first=await new Editor({gather}).build(source,DEFAULT_STYLE);expect(first.notes.join(' ')).toContain('только по вашим материалам');const next=await new Editor({gather}).build({...source,research},DEFAULT_STYLE,'Сократи');expect(next.notes.join(' ')).not.toContain('только по вашим материалам');
+});
+it('tries a different photo and excludes the current Commons file even at another thumbnail size',async()=>{
+ const old='https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Old.jpg/1200px-Old.jpg',alias=old.replace('1200px','1280px');vi.mocked(illustration).mockResolvedValueOnce({value:alias}).mockResolvedValueOnce({value:'https://thumb.wikimedia.org/new.jpg'});
+ const image=await new Editor().replacePhoto({...draft,title:'Сайт-портфолио',photo:{value:old}},'найди другую картинку для поста');expect(image!.value).toBe('https://thumb.wikimedia.org/new.jpg');expect(illustration).toHaveBeenCalledWith(expect.anything(),[old]);expect(gigaText).not.toHaveBeenCalled();
+});
