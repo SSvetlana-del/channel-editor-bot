@@ -3,7 +3,7 @@ import {Bot} from '../src/bot.js';
 import {TopicRouter} from '../src/topic-router.js';
 import {TelegramRejected,TelegramUnavailable} from '../src/telegram.js';
 import {ServiceError} from '../src/errors.js';
-import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,type PendingNote,type Draft,type Profile,type Update,type Work} from '../src/types.js';
+import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,PREVIOUS_FORMAT_STYLE,type PendingNote,type Draft,type Profile,type Update,type Work} from '../src/types.js';
 import {PhotoDownloadError} from '../src/web.js';
 import type {StorePort} from '../src/store.js';
 class MemoryStore implements StorePort {
@@ -262,4 +262,9 @@ it('does not change format using stale buttons from a previous generated version
 it('restores the previous draft format with its usable text if regeneration in another format fails',async()=>{
  const f=fixture(),before=await f.ready();f.editor.build.mockRejectedValueOnce(new ServiceError('RESEARCH_UNAVAILABLE','Источники недоступны.'));await f.send(f.click('news',before));
  expect((await f.active()).state).toBe('ready');expect((await f.active()).postFormat).toBe('author');expect((await f.active()).text).toBe(before.text);expect((await f.active()).previousPostFormat).toBeUndefined();
+});
+
+it('migrates the former optional-question default while preserving explicit custom style settings',async()=>{
+ const f=fixture();await f.store.saveProfile(1,{style:PREVIOUS_FORMAT_STYLE,drafts:[]});await f.send(f.message('/help'));expect((await f.store.profile(1))!.style).toBe(DEFAULT_STYLE);expect(DEFAULT_STYLE).toContain('только по прямой просьбе');
+ const custom='Мой индивидуальный стиль канала';await f.store.saveProfile(1,{style:custom,drafts:[]});await f.send(f.message('/help'));expect((await f.store.profile(1))!.style).toBe(custom);
 });

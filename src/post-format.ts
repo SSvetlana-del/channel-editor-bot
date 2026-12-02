@@ -42,13 +42,30 @@ export function sentenceCaseTitle(title:string,source:string){
  }
  return title.replace(/\p{L}/u,letter=>/\p{Script=Cyrillic}/u.test(letter)?letter.toLocaleUpperCase('ru-RU'):letter);
 }
+const sentenceSegmenter=new Intl.Segmenter('ru',{granularity:'sentence'});
+function unquotedEnding(text:string){return text.replace(/«[^»]*»|“[^”]*”|"[^"]*"/g,'');}
+/** Remove only a trailing question addressed to readers, preserving the substantive paragraph. */
+function withoutReaderQuestion(text:string){
+ const paragraphs=text.split(/\n[ \t]*\n/),last=paragraphs.at(-1)??'';
+ const sentences=[...sentenceSegmenter.segment(last)];let cut=last.length,reader=false;
+ for(let i=sentences.length-1;i>=0;i--){
+  const sentence=sentences[i]!,prose=unquotedEnding(sentence.segment).trim();
+  if(!/\?\s*$/.test(prose))break;
+  cut=sentence.index;reader ||= /(?<!\p{L})(?:вы|вам|вас|ваш[а-яё]*|поделитесь|расскажите|замечаете|считаете|думаете|планируете|сталкиваетесь|согласны)(?!\p{L})/iu.test(prose);
+ }
+ if(reader){const prefix=last.slice(0,cut).trimEnd();paragraphs.pop();if(prefix)paragraphs.push(prefix);}
+ return paragraphs.join('\n\n').trim();
+}
 export function formatPost(text:string,source:string,revision?:string,preference?:{conclusion:boolean;question:boolean}){
  if(/^\s*[\[{]/.test(text))return text.trim();
  const ending=preference??endingPolicy(revision);
+ // A model can combine two forbidden service labels into one. Normalize it first.
+ text=text.replace(/\n+\s*(?:(?:Вывод|Заключение|Итог)\s*(?:\/|и|&)\s*Вопрос|Вопрос\s*(?:\/|и|&)\s*(?:Вывод|Заключение|Итог))\s*:\s*([^\n]*)/gi,(_all,body:string)=>'\n\n'+(/\?/.test(body)?'Вопрос: ':'Вывод: ')+body);
  text=text.replace(/(?:^|\n+)\s*(?:Последний\s+содержательный\s+пункт|Последний\s+пункт)\s*:[\s\S]*$/i,'').trim();
  text=ending.conclusion?text.replace(/\n+(?:Вывод|Заключение|Итог)\s*:\s*/gi,'\n\n'):text.replace(/\n+(?:Вывод|Заключение|Итог)\s*:[\s\S]*?(?=\n+Вопрос\s*:|$)/i,'');
  text=ending.question?text.replace(/\n+Вопрос\s*:\s*/gi,'\n\n'):text.replace(/\n+Вопрос\s*:\s*[^\n]*(?:\n[^\n]+)?\?\s*$/i,'');
  if(!ending.conclusion)text=text.replace(/\n\s*\n(?:(?:Такой|Этот) подход (?:экономит|сэкономит) (?:ваше )?время и ресурсы|Таким образом[, ]|Подводя итог[, ]|В заключение[, ])[^\n]*\s*$/i,'');
+ if(!ending.question)text=withoutReaderQuestion(text);
  const oldTitle=text.split('\n',1)[0]??'';const emoji=[...segmenter.segment(oldTitle)].find(({segment})=>emojiCluster(segment))?.segment;
  const lines=withoutEmoji(text).trim().split('\n');let title=formalHeading(sentenceCaseTitle(lines.shift()?.trim()??'',source));
  title=(emoji??emojiFor(title+' '+source))+' '+title;

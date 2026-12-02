@@ -50,3 +50,19 @@ it('removes the reported instruction paragraph and generic savings outro from th
  const raw='Создайте сайт-портфолио с Codex\n\nGradio создаёт чат.\n\nЭтот подход сэкономит ваше время и ресурсы, позволив показать проекты.\n\nПоследний содержательный пункт: используйте современные технологии!';
  const post=formatPost(raw,'портфолио');expect(post).toBe('💻 Создайте сайт-портфолио с Codex\n\nGradio создаёт чат.');expect(post).not.toContain('Последний содержательный пункт');
 });
+it.each(['Вывод/Вопрос:','Вывод / Вопрос:','Вывод и вопрос:','Вопрос/Вывод:'])('removes the reported combined service label and its unsolicited author question: %s',label=>{
+ const raw='Портфолио\n\nГотовый сайт можно разместить на GitHub Pages.\n\n'+label+' Какой элемент вашего будущего портфолио требует наибольшего внимания?';
+ const result=formatPost(raw,'портфолио');expect(result).toContain('Готовый сайт можно разместить');expect(result).not.toContain('вашего будущего');expect(result).not.toMatch(/Вывод|Вопрос/);
+});
+it('keeps the question but strips a combined label in news or explicitly requested endings',()=>{
+ const result=formatPost('Найм\n\nДанные относятся к указанному периоду.\n\nВывод/Вопрос: Если вы сейчас в поиске, как обстоят дела?','рынок труда',undefined,{conclusion:true,question:true});
+ expect(result).toContain('Если вы сейчас в поиске');expect(result).not.toMatch(/Вывод\/Вопрос:|Вопрос:/);
+});
+it('removes an unlabelled reader question while preserving substantive sentences in the same paragraph',()=>{
+ const result=formatPost('Портфолио\n\nЯ бы начала с подготовки материалов. Какой элемент вашего портфолио требует внимания? С чего вы планируете начать?','портфолио');
+ expect(result).toContain('Я бы начала с подготовки материалов.');expect(result).not.toContain('требует внимания');expect(result).not.toContain('планируете начать');
+});
+it('preserves questions in a quoted prompt and the middle of an author explanation',()=>{
+ const raw='Портфолио\n\nЧто показать в кейсе? Я бы описала задачу и свою роль.\n\nПример запроса: «Как выстроить структуру портфолио?»';
+ expect(formatPost(raw,'портфолио')).toContain('Что показать в кейсе?');expect(formatPost(raw,'портфолио')).toContain('«Как выстроить структуру портфолио?»');
+});

@@ -149,3 +149,8 @@ it('uses the owner experience brief as evidence and keeps reference examples out
 it('removes single asterisk emphasis left by the model as well as Markdown headings',async()=>{
  const {plainText}=await import('../src/editor.js');expect(plainText('## Инструменты\n\n*LangGraph и LangChain* помогают организовать диалог.')).toBe('Инструменты\n\nLangGraph и LangChain помогают организовать диалог.');
 });
+it('removes the reported author ending without changing the last substantive paragraph',async()=>{
+ const body='Как собрать сайт-портфолио без навыков программирования\n\nХочу рассказать про Codex. Подготовьте тексты и изображения, затем опишите структуру сайта.\n\nТакой подход удобен тем, что вы сразу видите результат и можете вносить коррективы.\n\nВывод/Вопрос: Какой элемент вашего будущего портфолио требует наибольшего внимания?';
+ vi.mocked(gigaText).mockResolvedValue(body);const result=await new Editor().build({...draft,postFormat:'author',suppressPhoto:true},DEFAULT_STYLE);
+ expect(result.text).toContain('можете вносить коррективы.');expect(result.text).not.toContain('Вывод/Вопрос');expect(result.text).not.toContain('требует наибольшего внимания');expect(result.endingPreference).toEqual({conclusion:false,question:false});
+});
