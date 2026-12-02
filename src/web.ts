@@ -32,8 +32,8 @@ export function isPrivate(address:string){
  if(address.includes(':'))return /^::|^f[cd]|^fe[89ab]/i.test(address);
  const [a,b]=address.split('.').map(Number);return a===0||a===10||a===127||a===169&&b===254||a===172&&b!>=16&&b!<=31||a===192&&b===168||a===100&&b!>=64&&b!<=127||a!>=224;
 }
-async function publicURL(raw:string){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443')throw Error('Unsupported URL');const host=u.hostname.replace(/^\[|\]$/g,'');if(host==='localhost'||host.endsWith('.local'))throw Error('Private URL');const ips=await lookup(host,{all:true});if(!ips.length||ips.some(i=>isPrivate(i.address)))throw Error('Private URL');return u;}
-export async function readArticle(url:string){
+export async function publicURL(raw:string){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443')throw Error('Unsupported URL');const host=u.hostname.replace(/^\[|\]$/g,'');if(host==='localhost'||host.endsWith('.local'))throw Error('Private URL');const ips=await lookup(host,{all:true});if(!ips.length||ips.some(i=>isPrivate(i.address)))throw Error('Private URL');return u;}
+export async function readArticleRecord(url:string){
  const signal=AbortSignal.timeout(10000);let current=url;
  for(let n=0;n<4;n++){
   const checked=await publicURL(current);const r=await fetch(checked,{redirect:'manual',signal,dispatcher,headers:{'User-Agent':'ProductDraftEditor/1.0'}});
@@ -42,12 +42,22 @@ export async function readArticle(url:string){
   if(Number(r.headers.get('content-length')??0)>1000000){await r.body.cancel();throw Error('Source too large');}
   const reader=r.body.getReader();let length=0;const parts:Uint8Array[]=[];
   try{for(;;){const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>1000000)throw Error('Source too large');parts.push(value);}}finally{await reader.cancel();}
-  const $=load(Buffer.concat(parts).toString('utf8'));$('script,style,nav,footer,header,aside,form').remove();
+  const $=load(Buffer.concat(parts).toString('utf8'));
+  // Brave's outbound link page is a confirmation screen, never a factual source.
+  if(checked.hostname==='search.brave.com'&&checked.pathname.startsWith('/go/')){
+   const targets=[...new Set($('a[href^="https://"]').map((_i,a)=>$(a).attr('href')!).get())].filter(raw=>new URL(raw).hostname!=='search.brave.com');
+   if(targets.length!==1)throw Error('Ambiguous search redirect');current=targets[0]!;continue;
+  }
+  const title=($('meta[property="og:title"]').attr('content')??$('title').text()).replace(/\s+/g,' ').trim().slice(0,200);
+  const rawDate=$('meta[property="article:published_time"]').attr('content')??$('meta[name="date"]').attr('content')??$('time[datetime]').first().attr('datetime');
+  const parsedDate=rawDate?Date.parse(rawDate):NaN;const publishedAt=Number.isFinite(parsedDate)?new Date(parsedDate).toISOString():undefined;
+  $('script,style,nav,footer,header,aside,form').remove();
   const root=$('article').first().length?$('article').first():$('main').first().length?$('main').first():$('body');
-  const text=root.text().replace(/\s+/g,' ').trim();if(text.length<60)throw Error('No article text');return text.slice(0,2500);
+  const text=root.text().replace(/\s+/g,' ').trim();if(text.length<60)throw Error('No article text');return {url:checked.href,title,text:text.slice(0,6000),publishedAt};
  }
  throw Error('Too many redirects');
 }
+export async function readArticle(url:string){return (await readArticleRecord(url)).text.slice(0,2500);}
 export function urls(text:string){return [...new Set((text.match(/https:\/\/[^\s<>]+/g)??[]).map(s=>s.replace(/[.,!?;:)\]]+$/,'')))].slice(0,3);}
 export async function enrich(items:SourceItem[]){
  let remaining=3;const notes:string[]=[];

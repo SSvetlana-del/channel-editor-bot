@@ -5,5 +5,5 @@ export default function handler(_req:VercelRequest,res:VercelResponse){
  let fields:string[]=[],problems:Record<string,string>={};
  try{config();}catch(e){fields=e instanceof ConfigurationError?e.fields:['configuration'];if(e instanceof ConfigurationError)problems=e.problems;}
  // Names are already public in .env.example; never return environment values.
- return res.status(fields.length?503:200).json({ok:fields.length===0,service:'product-draft-editor',release:'1.1.2-soft-author-voice',configuration:{valid:fields.length===0,invalidFields:fields,problems}});
+ return res.status(fields.length?503:200).json({ok:fields.length===0,service:'product-draft-editor',release:'1.2.0-editorial-formats-research',configuration:{valid:fields.length===0,invalidFields:fields,problems}});
 }

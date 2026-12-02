@@ -1,7 +1,7 @@
 import {it,expect,vi} from 'vitest';
 import {Bot} from '../src/bot.js';
 import {TopicRouter} from '../src/topic-router.js';
-import {TelegramRejected} from '../src/telegram.js';
+import {TelegramRejected,TelegramUnavailable} from '../src/telegram.js';
 import {ServiceError} from '../src/errors.js';
 import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,type PendingNote,type Draft,type Profile,type Update,type Work} from '../src/types.js';
 import {PhotoDownloadError} from '../src/web.js';
@@ -32,14 +32,15 @@ function fixture(router?:import('../src/topic-router.js').TopicRouterPort){
  const click=(action:string,d:Draft):Update=>({update_id:sequence++,callback_query:{id:'callback',from:{id:1},data:`${action}:${d.id}:${d.version}`,message:{message_id:2,chat:{id:1,type:'private'}}}});
  async function send(u:Update){await store.putUpdate(1,u);await bot.process({type:'drain',owner:1,nonce:`test-${u.update_id}`});}
  async function active(){return (await store.draft((await store.profile(1))!.active!))!;}
- async function ready(){await send(message('Почему команда выбирает метрику до запуска эксперимента.'));await send(click('build',await active()));return active();}
+ async function build(d:Draft){await send(click('build',d));const current=(await store.draft(d.id))!;await send(click('author',current));const after=(await store.draft(d.id))!;if(after.state!=='ready'&&!after.error)await send(click('guide',after));return store.draft(d.id);}
+ async function ready(){await send(message('Почему команда выбирает метрику до запуска эксперимента.'));await build(await active());return active();}
  async function connect(){await send(message('/channel @product_channel'));}
- return {store,queue,telegram,editor,bot,message,click,send,active,ready,connect};
+ return {store,queue,telegram,editor,bot,message,click,send,active,ready,connect,build};
 }
 it('collects multiple forwarded materials before calling the editor and never publishes a preview',async()=>{
  const f=fixture();await f.send(f.message('Первое наблюдение о проблеме пользователей.',{forward_origin:{type:'channel',chat:{id:-1001234567,username:'source_channel'},message_id:44}}));await f.send(f.message('Второй вывод для будущего поста.'));
  expect(f.editor.build).not.toHaveBeenCalled();expect((await f.active()).items).toHaveLength(2);expect((await f.active()).items[0]?.origin).toBe('https://t.me/source_channel/44');
- await f.send(f.click('build',await f.active()));expect(f.editor.build).toHaveBeenCalledWith(expect.anything(),DEFAULT_STYLE,undefined);expect(f.telegram.preview).toHaveBeenCalledTimes(1);expect(f.telegram.publish).not.toHaveBeenCalled();
+ await f.build(await f.active());expect(f.editor.build).toHaveBeenCalledWith(expect.anything(),DEFAULT_STYLE,undefined);expect(f.telegram.preview).toHaveBeenCalledTimes(1);expect(f.telegram.publish).not.toHaveBeenCalled();
 });
 it('deduplicates retried Telegram updates and processes queued materials by update ID',async()=>{
  const f=fixture();const first=f.message('Материал номер один о продукте.'),second=f.message('Материал номер два о пользователях.');
@@ -125,14 +126,14 @@ it('recovers a failed drain continuation without duplicating already saved mater
 });
 
 it('lets a collection button assemble all subsequently added materials without weakening publication version checks',async()=>{
- const f=fixture();await f.send(f.message('Первое наблюдение о продукте.'));const first=await f.active();await f.send(f.message('Второе наблюдение о пользователях.'));await f.send(f.click('build',first));expect(f.editor.build).toHaveBeenCalledTimes(1);expect(f.editor.build.mock.calls[0]?.[0].items).toHaveLength(2);expect((await f.active()).state).toBe('ready');
+ const f=fixture();await f.send(f.message('Первое наблюдение о продукте.'));const first=await f.active();await f.send(f.message('Второе наблюдение о пользователях.'));await f.build(first);expect(f.editor.build).toHaveBeenCalledTimes(1);expect(f.editor.build.mock.calls[0]?.[0].items).toHaveLength(2);expect((await f.active()).state).toBe('ready');
 });
 it('keeps safe model diagnostics with the failed draft and exposes them only through the owner flow',async()=>{
  const f=fixture();await f.send(f.message('Исходное наблюдение о важности исследований.'));f.editor.build.mockRejectedValueOnce(new ServiceError('GIGA_INVALID_JSON_FACT_CHECK','Не удалось проверить утверждения.',{task:'fact_check',reason:'schema',issues:[{path:'grounded',code:'invalid_type'}]}));
- await f.send(f.click('build',await f.active()));await f.send(f.message('/debug'));expect((await f.active()).items).toHaveLength(1);expect((await f.active()).errorDiagnostics?.task).toBe('fact_check');expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('grounded: invalid_type');expect(f.telegram.publish).not.toHaveBeenCalled();
+ await f.build(await f.active());await f.send(f.message('/debug'));expect((await f.active()).items).toHaveLength(1);expect((await f.active()).errorDiagnostics?.task).toBe('fact_check');expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('grounded: invalid_type');expect(f.telegram.publish).not.toHaveBeenCalled();
 });
 it('migrates only the previous default style and keeps user-authored styles intact',async()=>{
- const f=fixture();await f.store.saveProfile(1,{style:LEGACY_DEFAULT_STYLE,drafts:[]});await f.ready();expect((await f.store.profile(1))?.style).toBe(DEFAULT_STYLE);expect(DEFAULT_STYLE).toContain('Личный канал Светланы');
+ const f=fixture();await f.store.saveProfile(1,{style:LEGACY_DEFAULT_STYLE,drafts:[]});await f.ready();expect((await f.store.profile(1))?.style).toBe(DEFAULT_STYLE);expect(DEFAULT_STYLE).toContain('Канал Светланы');
 });
 it('treats an image download failure before Telegram submission as unsent rather than ambiguous',async()=>{
  const f=fixture();await f.ready();await f.connect();await f.send(f.click('publish',await f.active()));f.telegram.publish.mockRejectedValueOnce(new PhotoDownloadError());await f.send(f.click('send',await f.active()));expect((await f.active()).state).toBe('ready');expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Не удалось загрузить иллюстрацию');
@@ -165,7 +166,7 @@ it('keeps four unconfirmed notes outside posts and groups two independent themes
  const drafts=await Promise.all(p.drafts.map(id=>f.store.draft(id)));
  const portfolio=drafts.find(d=>d!.title==='Сайт-портфолио')!,jobs=drafts.find(d=>d!.title==='Поиск работы')!;
  expect(portfolio.items.map(i=>i.id)).toEqual([1,2]);expect(jobs.items.map(i=>i.id)).toEqual([3,4]);
- await f.send(f.click('build',portfolio));expect(f.editor.build.mock.calls[0]![0].items).toEqual(portfolio.items);
+ await f.build(portfolio);expect(f.editor.build.mock.calls[0]![0].items).toEqual(portfolio.items);
  expect(f.editor.build.mock.calls[0]![0].items.some(i=>/безработиц|работы/.test(i.text))).toBe(false);
  expect((await f.store.note('n1'))!.item).toBeUndefined();expect(f.telegram.publish).not.toHaveBeenCalled();
 });
@@ -191,10 +192,10 @@ it('does not resurrect a deleted theme from old pending proposals',async()=>{
  await f.send(f.action('newtopic:n2'));await f.send(f.message('Портфолио заново'));expect((await f.active()).id).not.toBe(d.id);
 });
 it('invalidates a ready post only after confirming a new source and requires explicit photo replacement',async()=>{
- const f=topicFixture();await f.send(f.message('Сайт-портфолио'));await f.confirm('n1');await f.send(f.click('build',await f.active()));const before=await f.active();
- await f.send(f.message('Фото для портфолио',{photo:[{file_id:'new-photo'}]}));expect((await f.active()).version).toBe(before.version);expect((await f.active()).photo).toEqual(before.photo);
- await f.confirm('n4');expect((await f.active()).state).toBe('collecting');expect((await f.active()).text).toBeUndefined();
- await f.send(f.click('build',await f.active()));await f.send(f.click('photo',await f.active()));await f.send(f.message('',{photo:[{file_id:'replacement'}]}));
+ const f=topicFixture();await f.send(f.message('Сайт-портфолио'));await f.confirm('n1');await f.build(await f.active());const before=await f.active();
+ const photoNote=f.message('Фото для портфолио',{photo:[{file_id:'new-photo'}]});await f.send(photoNote);expect((await f.active()).version).toBe(before.version);expect((await f.active()).photo).toEqual(before.photo);
+ await f.confirm('n'+photoNote.update_id);expect((await f.active()).state).toBe('collecting');expect((await f.active()).text).toBeUndefined();
+ await f.build(await f.active());await f.send(f.click('photo',await f.active()));await f.send(f.message('',{photo:[{file_id:'replacement'}]}));
  expect((await f.active()).photo!.value).toBe('replacement');expect((await f.active()).state).toBe('ready');expect((await f.active()).items).toHaveLength(2);
 });
 it('keeps pending sources out of a scheduled post and rejects foreign note callbacks',async()=>{
@@ -218,7 +219,7 @@ it('keeps a newly named portfolio draft separate from an older draft with two ma
  const second=f.message('Инструменты и реализация\nGigaChat API — ответы на вопросы; Gradio — веб-чат; Render — размещение приложения.');await f.send(second);
  expect((await f.store.note(`n${second.update_id}`))!.suggestion!.target).toBe(fresh.id);await f.confirm(`n${second.update_id}`);
  expect((await f.store.draft(fresh.id))!.items.map(i=>i.id)).toEqual([first.update_id,second.update_id]);
- await f.send(f.click('build',(await f.store.draft(fresh.id))!));expect(f.editor.build.mock.calls[0]![0].items).toHaveLength(2);
+ await f.build((await f.store.draft(fresh.id))!);expect(f.editor.build.mock.calls[0]![0].items).toHaveLength(2);
 });
 it('uses an explicitly opened topic rather than an older pending proposal',async()=>{
  const f=topicFixture(new TopicRouter());await f.send(f.message('/new'));await f.send(f.message('Сайт-портфолио: новый подход'));const selected=await f.active();
@@ -230,4 +231,35 @@ it('uses an explicitly opened topic rather than an older pending proposal',async
 it('does not force a clearly different subject into the explicitly selected portfolio draft',async()=>{
  const f=topicFixture(new TopicRouter());await f.send(f.message('/new'));await f.send(f.message('Сайт-портфолио'));const source=f.message('Сложности поиска работы');await f.send(source);
  const n=(await f.store.note(`n${source.update_id}`))!;expect(n.suggestion!.target).toMatch(/^g/);expect(n.suggestion!.title).toBe('Поиск работы');expect((await f.active()).items).toHaveLength(0);
+});
+it('asks for a format before composing and asks one intent question for a short author idea',async()=>{
+ const f=fixture();await f.send(f.message('Как собрать сайт-портфолио без программирования'));const d=await f.active();await f.send(f.click('build',d));
+ expect(f.editor.build).not.toHaveBeenCalled();expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Новостная заметка');
+ await f.send(f.click('author',d));expect(f.editor.build).not.toHaveBeenCalled();expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Что хотите раскрыть');
+ await f.send(f.click('guide',await f.active()));expect(f.editor.build).toHaveBeenCalledTimes(1);expect((await f.active()).postFormat).toBe('author');expect((await f.active()).angle).toContain('Практический подход');
+});
+it('composes news after format selection without requesting personal experience',async()=>{
+ const f=fixture();await f.send(f.message('Тенденции найма IT в России'));const d=await f.active();await f.send(f.click('build',d));await f.send(f.click('news',d));
+ expect(f.editor.build).toHaveBeenCalledTimes(1);expect(f.editor.build.mock.calls[0]![0].postFormat).toBe('news');expect(JSON.stringify(f.telegram.text.mock.calls)).not.toContain('Коротко расскажите');
+});
+it('collects an explicit experience brief before writing an author post and keeps the selected format on revision',async()=>{
+ const f=fixture();await f.send(f.message('Сайт-портфолио с Codex'));const d=await f.active();await f.send(f.click('author',d));await f.send(f.click('experience',d));expect(f.editor.build).not.toHaveBeenCalled();
+ await f.send(f.message('Собрала три кейса, выбрала Codex и разместила сайт на GitHub Pages.'));expect(f.editor.build.mock.calls[0]![0].angle).toContain('Собрала три кейса');expect((await f.store.profile(1))!.input).toBeUndefined();
+ await f.send(f.click('edit',await f.active()));await f.send(f.message('Уточни формулировку'));expect(f.editor.build.mock.calls[1]![0].postFormat).toBe('author');
+});
+it('allows changing format explicitly and exposes research sources separately',async()=>{
+ const f=fixture();const d=await f.ready();d.research={sources:[{url:'https://docs.example.org/source',title:'Прочитанный источник',text:'Исследовательские факты',accessedAt:'2026-12-02'}],key:'test',searchedAt:'2026-12-02'};await f.store.saveDraft(d);
+ await f.send(f.click('research',d));expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('https://docs.example.org/source');
+ await f.send(f.click('format',d));await f.send(f.click('news',d));expect((await f.active()).postFormat).toBe('news');
+});
+it('never retries an already partially delivered long publication automatically',async()=>{
+ const f=fixture();await f.ready();await f.connect();await f.send(f.click('publish',await f.active()));f.telegram.publish.mockRejectedValueOnce(new TelegramUnavailable('sendMessage','partial'));
+ await f.send(f.click('send',await f.active()));expect((await f.active()).state).toBe('uncertain');await f.send(f.click('send',await f.active()));expect(f.telegram.publish).toHaveBeenCalledTimes(1);expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('только фотография');
+});
+it('does not change format using stale buttons from a previous generated version',async()=>{
+ const f=fixture();const old=await f.ready();await f.send(f.click('short',old));await f.send(f.click('news',old));expect((await f.active()).postFormat).toBe('author');expect(f.editor.build).toHaveBeenCalledTimes(2);
+});
+it('restores the previous draft format with its usable text if regeneration in another format fails',async()=>{
+ const f=fixture(),before=await f.ready();f.editor.build.mockRejectedValueOnce(new ServiceError('RESEARCH_UNAVAILABLE','Источники недоступны.'));await f.send(f.click('news',before));
+ expect((await f.active()).state).toBe('ready');expect((await f.active()).postFormat).toBe('author');expect((await f.active()).text).toBe(before.text);expect((await f.active()).previousPostFormat).toBeUndefined();
 });

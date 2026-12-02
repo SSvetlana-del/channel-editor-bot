@@ -34,14 +34,14 @@ it('handles a post about research with quotes and paragraphs without a writer JS
  const source='Почему “нет времени на исследования” — самая дорогая экономия\n\n«Давайте быстрее сделаем» может оказаться кредитом: после запуска приходится переделывать решение.';
  const output='Почему я считаю исследования полезными\n\nМне близка мысль: проверка предположений до разработки помогает заметить, какое решение не стоит строить.';
  vi.mocked(gigaText).mockResolvedValue(output);const result=await new Editor().build({...draft,items:[{id:1,text:source}],suppressPhoto:true},DEFAULT_STYLE);
- expect(result.text).toBe(formatPost(output,source));expect(gigaText).toHaveBeenCalledWith(expect.stringContaining('без JSON'),expect.objectContaining({materials:[expect.objectContaining({text:source})]}));
+ expect(result.text).toBe(formatPost(output,source));expect(gigaText).toHaveBeenCalledWith(expect.stringContaining('без JSON'),expect.objectContaining({materials:[expect.objectContaining({text:source})]}),expect.anything());
 });
 it('rewrites an overly long plain-text reply once without truncating it mechanically',async()=>{
- vi.mocked(gigaText).mockReset().mockResolvedValueOnce('x'.repeat(900)).mockResolvedValueOnce(text);const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);
- expect(result.text).toBe(formatPost(text,draft.items[0]!.text));expect(gigaText).toHaveBeenCalledTimes(2);expect(vi.mocked(gigaText).mock.calls[1]?.[1]).toMatchObject({previousAttempt:formatPost('x'.repeat(900),draft.items[0]!.text)});
+ vi.mocked(gigaText).mockReset().mockResolvedValueOnce('x'.repeat(3300)).mockResolvedValueOnce(text);const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);
+ expect(result.text).toBe(formatPost(text,draft.items[0]!.text));expect(gigaText).toHaveBeenCalledTimes(2);expect(vi.mocked(gigaText).mock.calls[1]?.[1]).toMatchObject({previousAttempt:formatPost('x'.repeat(3300),draft.items[0]!.text)});
 });
 it('preserves the material and fails explicitly if the bounded rewrite is still invalid',async()=>{
- vi.mocked(gigaText).mockResolvedValue('x'.repeat(900));await expect(new Editor().build(draft,DEFAULT_STYLE)).rejects.toMatchObject({code:'EDITOR_TEXT_INVALID',diagnostics:{task:'editor_text',issues:[{path:'text',code:'too_long'}]}});expect(gigaText).toHaveBeenCalledTimes(2);expect(gigaJSON).not.toHaveBeenCalled();
+ vi.mocked(gigaText).mockResolvedValue('x'.repeat(3300));await expect(new Editor().build(draft,DEFAULT_STYLE)).rejects.toMatchObject({code:'EDITOR_TEXT_INVALID',diagnostics:{task:'editor_text',issues:[{path:'text',code:'too_long'}]}});expect(gigaText).toHaveBeenCalledTimes(2);expect(gigaJSON).not.toHaveBeenCalled();
 });
 it('uses topic keywords for images without asking the model for another JSON reply',async()=>{
  const result=await new Editor().build(draft,DEFAULT_STYLE);expect(result.text).toBe(formatPost(text,draft.items[0]!.text));expect(gigaJSON).toHaveBeenCalledTimes(1);expect(gigaText).toHaveBeenCalledTimes(1);expect(illustration).toHaveBeenCalledWith('data analysis computer');
@@ -104,7 +104,7 @@ it('preserves usable text when an optional voice polish times out and still chec
  const original='Структура портфолио\n\nНачать можно с задачи проекта, затем показать решение, инструменты и подтверждённый результат.';
  vi.mocked(gigaText).mockReset().mockResolvedValueOnce(original).mockRejectedValueOnce(Error('Timeout'));
  const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);
- expect(result.text).toContain('Начать можно с задачи');expect(gigaJSON).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({text:result.text}),expect.anything());
+ expect(result.text).toContain('Начать можно с задачи');expect(gigaJSON).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({text:result.text}),expect.anything(),expect.anything());
 });
 it('rejects unsafe claims even when the draft has no recognized author voice marker',async()=>{
  vi.mocked(gigaText).mockResolvedValue('Портфолио с Codex\n\nЭтот инструмент гарантирует десять приглашений на собеседование после публикации сайта.');
@@ -113,6 +113,39 @@ it('rejects unsafe claims even when the draft has no recognized author voice mar
 });
 it('keeps the usable original when a voice polish breaks the required output format',async()=>{
  const original='Подготовка портфолио\n\nНачать можно с описания задач проекта, структуры сайта и списка материалов.';
- vi.mocked(gigaText).mockReset().mockResolvedValueOnce(original).mockResolvedValueOnce('x'.repeat(900));
- const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);expect(result.text).toContain('Начать можно');expect(result.text.length).toBeLessThan(701);expect(gigaJSON).toHaveBeenCalledTimes(1);
+ vi.mocked(gigaText).mockReset().mockResolvedValueOnce(original).mockResolvedValueOnce('x'.repeat(3300));
+ const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);expect(result.text).toContain('Начать можно');expect(result.text.length).toBeLessThan(3001);expect(gigaJSON).toHaveBeenCalledTimes(1);
+});
+it('selects only the approved author examples and includes actual research separately from style references',async()=>{
+ const research={sources:[{url:'https://docs.example.org/guide',title:'Инструкция по Codex',text:'Дополнительные факты о работе инструмента',accessedAt:'2026-12-02'}],searchedAt:'2026-12-02',key:'test'};
+ const gather=vi.fn(async()=>research);const result=await new Editor({gather}).build({...draft,postFormat:'author',suppressPhoto:true},DEFAULT_STYLE);
+ const payload=vi.mocked(gigaText).mock.calls[0]![1] as {styleReferences:{format:string;text:string}[];researchSources:unknown[]};
+ expect(payload.styleReferences).toHaveLength(2);expect(payload.styleReferences.every(e=>e.format==='author')).toBe(true);expect(payload.styleReferences[0]!.text).not.toContain('за час');expect(payload.researchSources).toEqual(research.sources);expect(result.research).toEqual(research);
+ expect(vi.mocked(gigaJSON).mock.calls[0]![1]).toMatchObject({researchSources:research.sources});expect(vi.mocked(gigaJSON).mock.calls[0]![1]).not.toHaveProperty('styleReferences');
+});
+it('writes news without first-person pressure and ends with a reader question',async()=>{
+ const news='Что происходит с наймом в IT\n\nПо данным площадки, конкуренция выросла. Показатель описывает активные резюме относительно вакансий за указанный период. Разные специализации сталкиваются с разными условиями.';
+ vi.mocked(gigaText).mockResolvedValue(news);const result=await new Editor().build({...draft,postFormat:'news',items:[{id:1,text:'Рынок труда IT в России: как проходит поиск работы'}],suppressPhoto:true},DEFAULT_STYLE);
+ expect(gigaText).toHaveBeenCalledTimes(1);expect(result.text).toMatch(/\?$/);expect(result.text).toContain('Если вы сейчас ищете работу');expect(result.notes.join(' ')).not.toContain('авторскую подачу');expect(result.endingPreference).toEqual({conclusion:true,question:true});
+ const payload=vi.mocked(gigaText).mock.calls[0]![1] as {styleReferences:{format:string}[]};expect(payload.styleReferences.every(e=>e.format==='news')).toBe(true);
+});
+it('supports explicit removal of the default news question and preserves it on later edits',async()=>{
+ vi.mocked(gigaJSON).mockReset().mockResolvedValue({grounded:true,unsupportedClaims:[]});
+ vi.mocked(gigaText).mockResolvedValue('Рынок труда\n\nПо данным площадки, условия найма различаются по специализациям и уровню опыта. Статистика относится к указанному периоду.');
+ const first=await new Editor().build({...draft,postFormat:'news',suppressPhoto:true},DEFAULT_STYLE,'Убери вопрос');expect(first.endingPreference!.question).toBe(false);expect(first.text).not.toContain('?');
+ const second=await new Editor().build({...draft,postFormat:'news',endingPreference:first.endingPreference,suppressPhoto:true},DEFAULT_STYLE,'Уточни формулировку');expect(second.text).not.toContain('?');
+});
+it('does not present a news overview as researched when no additional pages were read',async()=>{
+ const gather=vi.fn(async()=>({sources:[],searchedAt:'2026-12-02',key:'test'}));await expect(new Editor({gather}).build({...draft,postFormat:'news'},DEFAULT_STYLE)).rejects.toMatchObject({code:'RESEARCH_UNAVAILABLE'});expect(gigaText).not.toHaveBeenCalled();
+});
+it('accepts a substantive long post instead of forcing it into the old 700-character limit',async()=>{
+ const long='Как я подхожу к сайту-портфолио\n\nДелюсь последовательностью подготовки. '+('Сначала определяю задачу страницы и подбираю материалы для кейсов. ').repeat(20);
+ vi.mocked(gigaText).mockResolvedValue(long);const result=await new Editor().build({...draft,suppressPhoto:true},DEFAULT_STYLE);expect(result.text.length).toBeGreaterThan(1000);expect(gigaText).toHaveBeenCalledTimes(1);
+});
+it('uses the owner experience brief as evidence and keeps reference examples outside the fact checker',async()=>{
+ const angle='Я собрала три кейса и разместила сайт на GitHub Pages.';await new Editor().build({...draft,postFormat:'author',angle,suppressPhoto:true},DEFAULT_STYLE);
+ expect(vi.mocked(gigaJSON).mock.calls[0]![1]).toMatchObject({authorBrief:angle});expect(vi.mocked(gigaText).mock.calls[0]![1]).toMatchObject({angle});
+});
+it('removes single asterisk emphasis left by the model as well as Markdown headings',async()=>{
+ const {plainText}=await import('../src/editor.js');expect(plainText('## Инструменты\n\n*LangGraph и LangChain* помогают организовать диалог.')).toBe('Инструменты\n\nLangGraph и LangChain помогают организовать диалог.');
 });

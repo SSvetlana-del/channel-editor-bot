@@ -8,3 +8,5 @@ export function parseSchedule(text:string,now=Date.now()):number{
  return utc;
 }
 export function displayTime(value:number){return new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'}).format(value)+' МСК';}
+
+export function todayInMoscow(now=new Date()){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);}

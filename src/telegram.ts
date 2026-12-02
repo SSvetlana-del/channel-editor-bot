@@ -6,7 +6,7 @@ import {attributionRequired} from './photo-policy.js';
 const dispatcher=process.env.HTTPS_PROXY||process.env.HTTP_PROXY?new EnvHttpProxyAgent():undefined;
 export type Buttons={text:string;callback_data:string}[][];
 export class TelegramRejected extends Error {constructor(public operation='unknown',public status?:number){super('Telegram rejected operation');}}
-export class TelegramUnavailable extends Error {constructor(public operation:string,public reason:'timeout'|'network'|'invalid_response'){super('Telegram connection failed');}}
+export class TelegramUnavailable extends Error {constructor(public operation:string,public reason:'timeout'|'network'|'invalid_response'|'partial'){super('Telegram connection failed');}}
 export interface TelegramPort {
  text(chat:number,text:string,buttons?:Buttons,boldHeading?:boolean):Promise<number>;preview(chat:number,text:string,photo:Photo|undefined,buttons:Buttons):Promise<void>;
  publish(channel:number,text:string,photo?:Photo):Promise<number>;channel(target:string,owner:number):Promise<Channel>;
@@ -32,10 +32,17 @@ export class Telegram implements TelegramPort {
   return this.call<{message_id:number}>('sendPhoto',form);
  }
  async preview(chat:number,text:string,photo:Photo|undefined,buttons:Buttons){
-  if(photo)await this.photo(chat,text,photo,buttons);
-  else await this.text(chat,text,buttons,true);
+  if(photo&&text.length+(attributionRequired(photo)?(photo.credit?.length??0)+2:0)<=1024)await this.photo(chat,text,photo,buttons);
+  else {if(photo)await this.photo(chat,'',photo);await this.text(chat,text,buttons,true);}
  }
- async publish(channel:number,text:string,photo?:Photo){const result=photo?await this.photo(channel,text,photo):await this.call<{message_id:number}>('sendMessage',{chat_id:channel,text,entities:postEntities(text),link_preview_options:{is_disabled:true}});return result.message_id;}
+ async publish(channel:number,text:string,photo?:Photo){
+  if(photo&&text.length+(attributionRequired(photo)?(photo.credit?.length??0)+2:0)>1024){
+   await this.photo(channel,'',photo);
+   // A photograph has already reached the channel: any later failure is partial delivery.
+   try{return await this.text(channel,text,undefined,true);}catch{throw new TelegramUnavailable('sendMessage','partial');}
+  }
+  const result=photo?await this.photo(channel,text,photo):await this.call<{message_id:number}>('sendMessage',{chat_id:channel,text,entities:postEntities(text),link_preview_options:{is_disabled:true}});return result.message_id;
+ }
  async channel(target:string,owner:number){
   if(!/^@[A-Za-z][A-Za-z0-9_]{4,31}$|^-100\d{5,}$/.test(target))throw new Error('Нужен @username канала или его числовой ID.');
   const chat=await this.call<{id:number;type:string;title:string;username?:string}>('getChat',{chat_id:target});

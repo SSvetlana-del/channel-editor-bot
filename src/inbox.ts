@@ -81,7 +81,7 @@ export class Inbox {
   }
   if(!d.items.some(i=>i.id===note.item!.id)){
    if(d.items.length>=8||d.items.reduce((sum,i)=>sum+i.text.length,0)+note.item!.text.length>18000){await this.telegram.text(owner,'В этой теме уже восемь материалов или достигнут лимит текста. Заметка сохранена: выберите новый черновик.');await this.picker(owner,p,note,0);return false;}
-   d.items.push(note.item!);d.items.sort((a,b)=>a.id-b.id);d.version++;d.state='collecting';delete d.text;delete d.error;delete d.errorDiagnostics;
+   d.items.push(note.item!);d.items.sort((a,b)=>a.id-b.id);d.version++;d.state='collecting';delete d.text;delete d.research;delete d.error;delete d.errorDiagnostics;
   }
   if(!d.title)d.title=title??note.suggestion?.title??topicTitle(d.items[0]?.text??'');
   await this.store.saveDraft(d);
@@ -91,7 +91,7 @@ export class Inbox {
   await this.store.saveProfile(owner,p);
   // Keep only a receipt; the source lives in the chosen draft, not a second copy.
   await this.store.saveNote({id:note.id,owner,state:'assigned',assignedDraft:d.id});
-  await this.telegram.text(owner,`Заметка добавлена в «${d.title}». Подтверждено материалов: ${d.items.length}/8.`,[[{text:'Открыть тему',callback_data:`open:${d.id}:${d.version}`}],[{text:'Собрать пост',callback_data:`build:${d.id}:${d.version}`}]]);return true;
+  await this.telegram.text(owner,`Заметка добавлена в «${d.title}». Подтверждено материалов: ${d.items.length}/8.`,[[{text:'Открыть тему',callback_data:`open:${d.id}:${d.version}`}],[{text:'Создать пост',callback_data:`build:${d.id}:${d.version}`}]]);return true;
  }
  async callback(owner:number,p:Profile,u:Update){
   const data=u.callback_query?.data??'';const page=/^inboxpage:(\d{1,5})$/.exec(data);if(page){await this.list(owner,p,Number(page[1]));return true;}

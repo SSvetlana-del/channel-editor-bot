@@ -45,3 +45,14 @@ it('omits source and illustration text from the actual caption for CC0 photos, i
  f.fetch.mockResolvedValueOnce(ok({message_id:1}));await new Telegram('123:fake').publish(-1001234567,'💻 Портфолио\n\nТекст поста.',{value:'photo-file-id',credit:'Иллюстрация: freddie marriage · CC0\nhttps://commons.wikimedia.org/?curid=61739578'});
  const body=JSON.parse(f.fetch.mock.calls[0]![1].body);expect(body.caption).toBe('💻 Портфолио\n\nТекст поста.');expect(body.caption).not.toContain('commons.wikimedia');
 });
+it('previews long posts as a photograph followed by full text with controls',async()=>{
+ f.fetch.mockImplementation(async()=>ok({message_id:1}));const text='💻 Портфолио\n\n'+('Подробное объяснение. ').repeat(70);await new Telegram('123:fake').preview(1,text,{value:'photo-file-id'},[[{text:'Правка',callback_data:'edit:d1:1'}]]);
+ expect(f.fetch.mock.calls).toHaveLength(2);expect(JSON.parse(f.fetch.mock.calls[0]![1].body).caption).toBe('');expect(JSON.parse(f.fetch.mock.calls[1]![1].body)).toMatchObject({text,entities:[{type:'bold',offset:0,length:'💻 Портфолио'.length}],reply_markup:{inline_keyboard:expect.anything()}});
+});
+it('publishes the full long text and returns its message ID',async()=>{
+ f.fetch.mockResolvedValueOnce(ok({message_id:1})).mockResolvedValueOnce(ok({message_id:2}));const text='💻 Портфолио\n\n'+('Подробный текст. ').repeat(90);expect(await new Telegram('123:fake').publish(-1001234567,text,{value:'file'})).toBe(2);expect(JSON.parse(f.fetch.mock.calls[1]![1].body).text).toBe(text);
+});
+it('marks even explicit rejection of text after a delivered photograph as partial delivery',async()=>{
+ f.fetch.mockResolvedValueOnce(ok({message_id:1})).mockResolvedValueOnce(Response.json({ok:false,error_code:400}));
+ await expect(new Telegram('123:fake').publish(-1001234567,'💻 Тема\n\n'+'Текст. '.repeat(200),{value:'file'})).rejects.toMatchObject({reason:'partial'});
+});
