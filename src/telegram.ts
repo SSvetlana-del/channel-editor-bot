@@ -1,3 +1,4 @@
+import {BOT_NAME,BOT_DESCRIPTION,BOT_SHORT_DESCRIPTION} from './onboarding.js';
 import {fetch,EnvHttpProxyAgent,FormData} from 'undici';
 import type {Channel,Photo} from './types.js';
 import {postEntities} from './post-format.js';
@@ -8,6 +9,7 @@ export type Buttons={text:string;callback_data:string}[][];
 export class TelegramRejected extends Error {constructor(public operation='unknown',public status?:number){super('Telegram rejected operation');}}
 export class TelegramUnavailable extends Error {constructor(public operation:string,public reason:'timeout'|'network'|'invalid_response'|'partial'){super('Telegram connection failed');}}
 export interface TelegramPort {
+ presentation?():Promise<void>;
  text(chat:number,text:string,buttons?:Buttons,boldHeading?:boolean):Promise<number>;preview(chat:number,text:string,photo:Photo|undefined,buttons:Buttons):Promise<void>;
  publish(channel:number,text:string,photo?:Photo):Promise<number>;channel(target:string,owner:number):Promise<Channel>;
  callback(id:string):Promise<void>;
@@ -54,6 +56,11 @@ export class Telegram implements TelegramPort {
   return {id:chat.id,title:chat.title,username:chat.username};
  }
  async callback(id:string){await this.call('answerCallbackQuery',{callback_query_id:id});}
+ async presentation(){
+  await this.call('setMyName',{name:BOT_NAME});
+  await this.call('setMyDescription',{description:BOT_DESCRIPTION});
+  await this.call('setMyShortDescription',{short_description:BOT_SHORT_DESCRIPTION});
+ }
  async configure(appUrl:string,secret:string){
   const me=await this.call<{username:string}>('getMe',{});
   await this.call('setMyCommands',{commands:[{command:'new',description:'Новая тема'},{command:'drafts',description:'Темы и черновики'},{command:'inbox',description:'Заметки без подтверждения'},{command:'channel',description:'Подключить канал'},{command:'style',description:'Стиль публикаций'},{command:'cancel',description:'Отменить ввод'},{command:'help',description:'Как пользоваться'}]});

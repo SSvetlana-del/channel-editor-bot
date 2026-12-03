@@ -1,7 +1,10 @@
+import {ServiceError} from './errors.js';
+import {FREE_GENERATIONS,LIMIT_MESSAGE} from './onboarding.js';
 import {Redis} from '@upstash/redis';
 import {config,RETENTION} from './config.js';
 import type {Draft,Profile,Update,PendingNote} from './types.js';
 export interface StorePort {
+ generations(owner:number):Promise<number>;saveGenerated(draft:Draft,generation:string,unlimited:boolean):Promise<void>;
  owner(user:{id:number;username?:string}):Promise<boolean>;
  profile(owner:number):Promise<Profile|null>;saveProfile(owner:number,profile:Profile):Promise<void>;
  draft(id:string):Promise<Draft|null>;saveDraft(draft:Draft):Promise<void>;deleteDraft(id:string,owner:number,profile:Profile):Promise<void>;
@@ -18,6 +21,16 @@ export class Store implements StorePort {
   const key=this.key('owner');let id=await this.redis.get<number>(key);
   if(!id&&user.username?.toLowerCase()===c.OWNER_TELEGRAM_USERNAME?.toLowerCase()){await this.redis.set(key,user.id,{nx:true});id=await this.redis.get<number>(key);}
   return id===user.id;
+ }
+ async generations(owner:number){return await this.redis.get<number>(this.key(`generations:${owner}`))??0;}
+ async saveGenerated(d:Draft,generation:string,unlimited:boolean){
+  d.updatedAt=Date.now();
+  const result=await this.redis.eval<string[],number>(`if redis.call('EXISTS',KEYS[3]) == 1 then return 1 end
+if ARGV[3] == '0' and tonumber(redis.call('GET',KEYS[2]) or '0') >= tonumber(ARGV[4]) then return 0 end
+redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[2])
+if ARGV[3] == '0' then redis.call('INCR',KEYS[2]);redis.call('SET',KEYS[3],'1') else redis.call('SET',KEYS[3],'1','EX',ARGV[2]) end
+return 1`,[this.key(`draft:${d.id}`),this.key(`generations:${d.owner}`),this.key(`generation:${d.owner}:${generation}`)],[JSON.stringify(d),String(RETENTION),unlimited?'1':'0',String(FREE_GENERATIONS)]);
+  if(result!==1)throw new ServiceError('FREE_LIMIT_REACHED',LIMIT_MESSAGE);
  }
  profile(owner:number){return this.redis.get<Profile>(this.key(`profile:${owner}`));}
  async saveProfile(owner:number,p:Profile){await this.redis.set(this.key(`profile:${owner}`),p,{ex:RETENTION});}

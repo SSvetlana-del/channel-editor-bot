@@ -11,7 +11,7 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
   if(!result.success)return res.status(200).json({ignored:true});
   const u=result.data,user=u.callback_query?.from??u.message?.from,chat=u.callback_query?.message?.chat??u.message?.chat;
   if(!user||chat?.type!=='private'||chat.id!==user.id)return res.status(200).json({ignored:true});
-  const rt=runtime();if(!await rt.store.owner(user))return res.status(200).json({ignored:true});
+  const rt=runtime();await rt.store.owner(user); // Pin the verified unlimited owner; other private users get demo access.
   if(u.callback_query){try{await rt.telegram.callback(u.callback_query.id);}catch{}}
   await rt.store.putUpdate(user.id,u);await rt.queue.enqueue({type:'drain',owner:user.id,nonce:`tg-${u.update_id}`});
   return res.status(200).json({ok:true});

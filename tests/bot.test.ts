@@ -7,6 +7,15 @@ import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITO
 import {PhotoDownloadError} from '../src/web.js';
 import type {StorePort} from '../src/store.js';
 class MemoryStore implements StorePort {
+ counts=new Map<number,number>();receipts=new Set<string>();failGenerationReceipt=false;
+ async generations(owner:number){return this.counts.get(owner)??0;}
+ async saveGenerated(d:Draft,generation:string,unlimited:boolean){
+  const key=d.owner+':'+generation;if(this.receipts.has(key))return;
+  if(!unlimited&&await this.generations(d.owner)>=2)throw new ServiceError('FREE_LIMIT_REACHED','Лимит использован');
+  await this.saveDraft(d);this.receipts.add(key);if(!unlimited)this.counts.set(d.owner,await this.generations(d.owner)+1);
+  if(this.failGenerationReceipt){this.failGenerationReceipt=false;throw Error('Lost quota receipt');}
+ }
+
  notes=new Map<string,PendingNote>();
  async note(id:string){return structuredClone(this.notes.get(id)??null);}
  async saveNote(n:PendingNote){this.notes.set(n.id,structuredClone(n));}
@@ -23,15 +32,15 @@ class MemoryStore implements StorePort {
  async lock(owner:number,_token:string){if(this.locks.has(owner))return false;this.locks.add(owner);return true;}
  async unlock(owner:number,_token:string){this.locks.delete(owner);}
 }
-function fixture(router?:import('../src/topic-router.js').TopicRouterPort){
+function fixture(router?:import('../src/topic-router.js').TopicRouterPort,userId=1){
  const store=new MemoryStore(),queue={enqueue:vi.fn(async(_work:Work,_when?:number)=>{})};
  const telegram={text:vi.fn(async(_id:number,_text:string,_buttons?:unknown)=>1),preview:vi.fn(async()=>{}),callback:vi.fn(async()=>{}),channel:vi.fn(async()=>({id:-1001234567,title:'Канал продакта',username:'product_channel'})),publish:vi.fn(async()=>77)};
  const editor={replacePhoto:vi.fn(async(_d:Draft,_request?:string):Promise<Photo|undefined>=>({value:'new-photo'})),build:vi.fn(async(d:Draft,_style:string,_revision?:string)=>({text:'Готовый пост о продуктовом решении с практическим выводом для читателя.',items:d.items,photo:d.photo,notes:[]}))};
  const bot=new Bot(store,telegram,queue,editor,router);let sequence=1;
- const message=(text:string,extra:Record<string,unknown>={}):Update=>({update_id:sequence++,message:{message_id:1,chat:{id:1,type:'private'},from:{id:1},text,...extra}});
- const click=(action:string,d:Draft):Update=>({update_id:sequence++,callback_query:{id:'callback',from:{id:1},data:`${action}:${d.id}:${d.version}`,message:{message_id:2,chat:{id:1,type:'private'}}}});
- async function send(u:Update){await store.putUpdate(1,u);await bot.process({type:'drain',owner:1,nonce:`test-${u.update_id}`});}
- async function active(){return (await store.draft((await store.profile(1))!.active!))!;}
+ const message=(text:string,extra:Record<string,unknown>={}):Update=>({update_id:sequence++,message:{message_id:1,chat:{id:userId,type:'private'},from:{id:userId},text,...extra}});
+ const click=(action:string,d:Draft):Update=>({update_id:sequence++,callback_query:{id:'callback',from:{id:userId},data:`${action}:${d.id}:${d.version}`,message:{message_id:2,chat:{id:userId,type:'private'}}}});
+ async function send(u:Update){await store.putUpdate(userId,u);await bot.process({type:'drain',owner:userId,nonce:`test-${u.update_id}`});}
+ async function active(){return (await store.draft((await store.profile(userId))!.active!))!;}
  async function build(d:Draft){await send(click('build',d));const current=(await store.draft(d.id))!;await send(click('author',current));const after=(await store.draft(d.id))!;if(after.state!=='ready'&&!after.error)await send(click('guide',after));return store.draft(d.id);}
  async function ready(){await send(message('Почему команда выбирает метрику до запуска эксперимента.'));await build(await active());return active();}
  async function connect(){await send(message('/channel @product_channel'));}
@@ -282,4 +291,24 @@ it('accepts a photo search request while waiting for a manual upload',async()=>{
 it('exposes source diagnostics and supports an explicit research retry',async()=>{
  const f=fixture(),old=await f.ready();old.research={key:'test',searchedAt:'2026-12-02',sources:[],diagnostics:{providers:[{name:'brave',status:'HTTP_403',found:0}],candidates:0,read:0,rejected:{},provided:0}};await f.store.saveDraft(old);
  await f.send(f.message('/debug'));expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('HTTP_403');await f.send(f.click('retryresearch',old));expect(f.editor.build.mock.calls.at(-1)![0].research).toBeUndefined();
+});
+it('allows exactly two successful demo generations and keeps saved posts available after the limit',async()=>{
+ const f=fixture(undefined,2);await f.ready();await f.send(f.click('short',await f.active()));const saved=await f.active();expect(await f.store.generations(2)).toBe(2);expect(f.editor.build).toHaveBeenCalledTimes(2);
+ await f.send(f.click('short',saved));await f.send(f.click('news',saved));await f.send(f.click('retryresearch',saved));expect(f.editor.build).toHaveBeenCalledTimes(2);expect((await f.active()).state).toBe('ready');expect((await f.active()).postFormat).toBe('author');expect((await f.active()).text).toBe(saved.text);
+ await f.send(f.click('open',saved));await f.connect();await f.send(f.click('publish',saved));await f.send(f.click('send',await f.active()));expect(f.telegram.publish).toHaveBeenCalledTimes(1);expect(await f.store.generations(2)).toBe(2);
+});
+it('does not charge failed generation attempts and never applies the demo limit to the verified owner',async()=>{
+ const f=fixture(undefined,2);f.editor.build.mockRejectedValueOnce(new ServiceError('GIGA_TIMEOUT','Ошибка модели'));await f.send(f.message('Исходные материалы для поста.'));await f.build(await f.active());expect(await f.store.generations(2)).toBe(0);
+ await f.build(await f.active());expect(await f.store.generations(2)).toBe(1);
+ const owner=fixture();await owner.ready();for(let n=0;n<4;n++)await owner.send(owner.click('short',await owner.active()));expect(owner.editor.build).toHaveBeenCalledTimes(5);expect(await owner.store.generations(1)).toBe(0);
+});
+it('does not reset the lifetime demo quota by deleting a draft or starting again',async()=>{
+ const f=fixture(undefined,2);await f.ready();await f.send(f.click('short',await f.active()));await f.send(f.message('/delete '+(await f.active()).id));await f.send(f.message('/start'));await f.send(f.message('Новый материал с новой темой'));await f.build(await f.active());expect(f.editor.build).toHaveBeenCalledTimes(2);expect(await f.store.generations(2)).toBe(2);
+});
+it('keeps guest editorial identity generic and prevents cross-user draft access',async()=>{
+ const f=fixture(undefined,2);const guest=await f.ready();expect(f.editor.build.mock.calls[0]![0].ownerPersona).toBe(false);expect(f.editor.build.mock.calls[0]![1]).not.toContain('Светлан');
+ const foreign:Draft={...guest,id:'d999',owner:3,text:'PRIVATE_FOREIGN_TEXT'};await f.store.saveDraft(foreign);await f.send(f.click('open',foreign));expect(JSON.stringify(f.telegram.text.mock.calls)).not.toContain('PRIVATE_FOREIGN_TEXT');expect(f.telegram.publish).not.toHaveBeenCalled();
+});
+it('recovers a committed generation after an acknowledgement failure without charging or losing it twice',async()=>{
+ const f=fixture(undefined,2);await f.send(f.message('Материалы для первого поста.'));f.store.failGenerationReceipt=true;await f.build(await f.active());expect((await f.active()).state).toBe('ready');expect((await f.active()).text).toContain('Готовый пост');expect(await f.store.generations(2)).toBe(1);expect(f.editor.build).toHaveBeenCalledTimes(1);
 });

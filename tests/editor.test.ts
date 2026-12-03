@@ -163,3 +163,6 @@ it('tries a different photo and excludes the current Commons file even at anothe
  const old='https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Old.jpg/1200px-Old.jpg',alias=old.replace('1200px','1280px');vi.mocked(illustration).mockResolvedValueOnce({value:alias}).mockResolvedValueOnce({value:'https://thumb.wikimedia.org/new.jpg'});
  const image=await new Editor().replacePhoto({...draft,title:'Сайт-портфолио',photo:{value:old}},'найди другую картинку для поста');expect(image!.value).toBe('https://thumb.wikimedia.org/new.jpg');expect(illustration).toHaveBeenCalledWith(expect.anything(),[old]);expect(gigaText).not.toHaveBeenCalled();
 });
+it('does not assign the bot owner identity or profession to a guest author',async()=>{
+ await new Editor().build({...draft,ownerPersona:false,suppressPhoto:true},DEFAULT_STYLE);expect(vi.mocked(gigaText).mock.calls[0]![0]).toContain('Не называй его Светланой');expect(vi.mocked(gigaText).mock.calls[0]![0]).not.toContain('Автор канала — Светлана');
+});

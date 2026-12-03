@@ -56,3 +56,6 @@ it('marks even explicit rejection of text after a delivered photograph as partia
  f.fetch.mockResolvedValueOnce(ok({message_id:1})).mockResolvedValueOnce(Response.json({ok:false,error_code:400}));
  await expect(new Telegram('123:fake').publish(-1001234567,'💻 Тема\n\n'+'Текст. '.repeat(200),{value:'file'})).rejects.toMatchObject({reason:'partial'});
 });
+it('updates the visible bot name and both descriptions without changing its username or webhook',async()=>{
+ f.fetch.mockImplementation(async()=>ok(true));await new Telegram('123:fake').presentation();expect(f.fetch.mock.calls.map(c=>c[0].split('/').at(-1))).toEqual(['setMyName','setMyDescription','setMyShortDescription']);expect(JSON.parse(f.fetch.mock.calls[0]![1].body).name).toBe('ПостМастер');
+});

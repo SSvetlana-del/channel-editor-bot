@@ -1,3 +1,4 @@
+import {BOT_NAME,welcome,FREE_GENERATIONS,LIMIT_MESSAGE} from './onboarding.js';
 import {researchStatus} from './research-status.js';
 import {isImageReplacementRequest,imageIdentity} from './image-request.js';
 import {Inbox} from './inbox.js';
@@ -9,11 +10,11 @@ import {TelegramRejected} from './telegram.js';
 import type {QueuePort} from './queue.js';
 import type {EditorPort} from './editor.js';
 import {ServiceError} from './errors.js';
-import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,PREVIOUS_AUTHOR_STYLE,PREVIOUS_FORMAT_STYLE,type Draft,type Profile,type Update,type Work} from './types.js';
+import {DEFAULT_STYLE,LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,PREVIOUS_AUTHOR_STYLE,PREVIOUS_FORMAT_STYLE,GENERAL_STYLE,type Draft,type Profile,type Update,type Work} from './types.js';
 import {parseSchedule,displayTime} from './schedule.js';
 import {PhotoDownloadError} from './web.js';
 
-const HELP='Продакт, в черновик\n\nПришлите идею, перешлите сообщения или добавьте фото с пояснением. Бот предложит тему каждой заметки; подтвердите её или выберите другую. Неподтверждённые заметки сохраняются отдельно. Можно собрать до восьми материалов в одной теме. Затем нажмите «Создать пост» и выберите формат: авторский или новостной. Бот исследует тему и дополнит ваши заметки.\n\n/inbox — заметки без подтверждения\n/new — новая тема\n/drafts — темы и черновики\n/channel @username — подключить канал\n/style — настроить стиль\n/cancel — выйти из ввода правки или даты\n/help — подсказка\n\nДля публикации добавьте бота администратором своего канала с правом отправки сообщений. Без подтверждения бот ничего не публикует. Расписание — по Москве, до семи дней вперёд. Голосовые пока не поддерживаются.';
+
 function button(text:string,action:string,d:Draft){return {text,callback_data:`${action}:${d.id}:${d.version}`};}
 function keyboard(d:Draft):Buttons{
  if(d.state==='collecting'||d.state==='failed'||d.state==='generating')return [[button('Создать пост','build',d)],[button('Материалы','sources',d),button('Источники','research',d)],[button('Название темы','rename',d)]];
@@ -31,7 +32,6 @@ export class Bot {
  async process(work:Work){
   const original=work.type==='publish'?await this.store.draft(work.id):null;
   const owner=work.type==='drain'?work.owner:original?.owner;if(!owner)return;
-  if(!await this.store.owner({id:owner}))return;
   const token=randomUUID();if(!await this.store.lock(owner,token))throw Error('Owner busy');
   try{
    if(work.type==='publish'){
@@ -67,8 +67,9 @@ export class Bot {
  private async handle(owner:number,u:Update):Promise<boolean>{
   const actor=u.callback_query?.from??u.message?.from,chat=u.callback_query?.message?.chat??u.message?.chat;
   if(actor?.id!==owner||chat?.type!=='private'||chat.id!==owner)return false;
-  const p=await this.store.profile(owner)??{drafts:[],style:DEFAULT_STYLE};
-  if([LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,PREVIOUS_AUTHOR_STYLE,PREVIOUS_FORMAT_STYLE].includes(p.style)){p.style=DEFAULT_STYLE;await this.store.saveProfile(owner,p);}
+  const unlimited=await this.store.owner(actor);
+  const p=await this.store.profile(owner)??{drafts:[],style:unlimited?DEFAULT_STYLE:GENERAL_STYLE};
+  if([LEGACY_DEFAULT_STYLE,PREVIOUS_DEFAULT_STYLE,PREVIOUS_EDITORIAL_STYLE,PREVIOUS_AUTHOR_STYLE,PREVIOUS_FORMAT_STYLE].includes(p.style)){p.style=unlimited?DEFAULT_STYLE:GENERAL_STYLE;await this.store.saveProfile(owner,p);}
   if(p.handledInputs?.includes(u.update_id))return false;
   const handled=()=>{p.handledInputs=[...(p.handledInputs??[]),u.update_id].slice(-64);};
   if(u.callback_query){
@@ -80,6 +81,7 @@ export class Bot {
    if(!d||d.owner!==owner||!p.drafts.includes(d.id)){await this.say(owner,'Черновик недоступен. Откройте /drafts.');return false;}
    if(action==='open'){p.active=d.id;p.topicFocus=d.id;delete p.input;await this.store.saveProfile(owner,p);await this.show(d);return false;}
    if(d.version!==Number(v)&&action!=='sources'&&action!=='research'&&!(action==='build'&&['collecting','failed','generating'].includes(d.state))){await this.say(owner,'Эта кнопка относится к старой версии. Откройте актуальный черновик в /drafts.');return false;}
+   if(['build','author','news','guide','experience','short','retryresearch'].includes(action!)&&!unlimited&&await this.store.generations(owner)>=FREE_GENERATIONS){await this.say(owner,LIMIT_MESSAGE);return false;}
    p.active=d.id;delete p.input;await this.store.saveProfile(owner,p);
    if(d.state==='publishing'){await this.show(d);return false;}
    if(action==='research'){
@@ -126,7 +128,7 @@ export class Bot {
   const m=u.message;if(!m)return false;let text=(m.text??m.caption??'').trim();
   const hidden=[...(m.entities??[]),...(m.caption_entities??[])].filter(e=>e.type==='text_link'&&e.url?.startsWith('https://')).map(e=>e.url!);
   if(hidden.length)text+='\n'+[...new Set(hidden)].slice(0,3).join('\n');
-  if(text==='/start'||text==='/help'){await this.say(owner,HELP);return false;}
+  if(text==='/start'||text==='/help'){if(unlimited&&p.brandVersion!==BOT_NAME&&this.telegram.presentation)try{await this.telegram.presentation();p.brandVersion=BOT_NAME;await this.store.saveProfile(owner,p);}catch{}await this.say(owner,welcome(unlimited));return false;}
   if(text==='/cancel'){delete p.input;await this.store.saveProfile(owner,p);await this.say(owner,'Ввод отменён. Материалы сохранены.');return false;}
   if(text==='/debug'){
    const d=p.active?await this.store.draft(p.active):null;
@@ -198,7 +200,7 @@ export class Bot {
   const photo=m.photo?.at(-1)?.file_id;if(!text&&!photo){await this.say(owner,'Пришлите текст или фото с подписью.');return false;}
   if(text.length>3000){await this.say(owner,'Для одного материала доступно 3000 символов. Разделите его на несколько сообщений.');return false;}
   const origin=m.forward_origin?.type==='channel'&&m.forward_origin.chat?.username&&m.forward_origin.message_id?`https://t.me/${m.forward_origin.chat.username}/${m.forward_origin.message_id}`:undefined;
-  if(this.inbox){await this.inbox.receive(owner,p,{id:u.update_id,text,photo,origin});return true;}
+  if(this.inbox){if(!unlimited&&await this.store.generations(owner)>=FREE_GENERATIONS){await this.say(owner,LIMIT_MESSAGE);return false;}await this.inbox.receive(owner,p,{id:u.update_id,text,photo,origin});return true;}
   if(d?.state==='ready'&&photo){
    if(d.lastInput!==u.update_id){if(d.photo)d.imageHistory=[...(d.imageHistory??[]),d.photo.value].slice(-30);d.photo={value:photo};d.suppressPhoto=false;d.version++;d.lastInput=u.update_id;await this.store.saveDraft(d);}await this.say(owner,'Фото заменено. Текст сохранён.');await this.show(d);return false;
   }
@@ -235,13 +237,20 @@ export class Bot {
  }
  private async build(d:Draft,p:Profile,revision?:string){
   if(!d.items.length){await this.say(d.owner,'Сначала добавьте материал.');return;}
+  const unlimited=await this.store.owner({id:d.owner});
+  if(!unlimited&&await this.store.generations(d.owner)>=FREE_GENERATIONS){await this.say(d.owner,LIMIT_MESSAGE);return;}
+  d.ownerPersona=unlimited;
   d.state='generating';await this.store.saveDraft(d);await this.say(d.owner,revision?'Редактирую пост и проверяю факты…':'Ищу дополнительную информацию, читаю источники и готовлю пост…');
   try{
    const result=await this.editor.build(d,p.style,revision);
-   d.text=result.text;d.photo=result.photo;d.items=result.items;if(result.research)d.research=result.research;if(result.endingPreference)d.endingPreference=result.endingPreference;d.state='ready';d.version++;delete d.previousPostFormat;delete d.error;delete d.errorDiagnostics;delete d.scheduleToken;delete d.publishAt;
-   await this.store.saveDraft(d);await this.show(d);
+   const next:Draft={...d,text:result.text,photo:result.photo,items:result.items,research:result.research??d.research,endingPreference:result.endingPreference??d.endingPreference,state:'ready',version:d.version+1};
+   delete next.previousPostFormat;delete next.error;delete next.errorDiagnostics;delete next.scheduleToken;delete next.publishAt;
+   await this.store.saveGenerated(next,`${d.id}-${next.version}`,unlimited);Object.assign(d,next);await this.show(d);
+   if(!unlimited){const remaining=Math.max(0,FREE_GENERATIONS-await this.store.generations(d.owner));await this.say(d.owner,remaining?`Осталось бесплатных генераций: ${remaining}.`:'Обе бесплатные генерации использованы. Этот пост можно опубликовать; черновики сохранены.');}
    if(result.notes.length)await this.say(d.owner,result.notes.slice(0,4).join('\n'));
   }catch(e){
+   const saved=await this.store.draft(d.id);
+   if(saved?.owner===d.owner&&saved.state==='ready'&&saved.version>d.version&&saved.text){await this.show(saved);return;}
    // A revision failure preserves the last usable text and photograph.
    if(d.previousPostFormat){d.postFormat=d.previousPostFormat;delete d.previousPostFormat;}
    d.state=d.text?'ready':'failed';d.error=e instanceof ServiceError?e.code:'EDITOR_FAILED';if(e instanceof ServiceError&&e.research)d.research=e.research;if(e instanceof ServiceError&&e.diagnostics)d.errorDiagnostics=e.diagnostics;else delete d.errorDiagnostics;await this.store.saveDraft(d);

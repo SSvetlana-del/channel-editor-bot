@@ -17,8 +17,8 @@ it('rejects unauthenticated Telegram webhooks before persisting anything',async(
 it('persists private owner messages before enqueueing and keeps the same dedup nonce on retry',async()=>{
  const r=response();await webhook(req(update,{'x-telegram-bot-api-secret-token':'s'.repeat(48)}),r as unknown as VercelResponse);expect(r.code).toBe(200);expect(f.put).toHaveBeenCalledWith(1,update);expect(f.enqueue).toHaveBeenCalledWith({type:'drain',owner:1,nonce:'tg-1'});expect(f.put.mock.invocationCallOrder[0]).toBeLessThan(f.enqueue.mock.invocationCallOrder[0]!);
 });
-it('ignores other users and group messages',async()=>{
- f.owner.mockResolvedValue(false);let r=response();await webhook(req(update,{'x-telegram-bot-api-secret-token':'s'.repeat(48)}),r as unknown as VercelResponse);expect(f.put).not.toHaveBeenCalled();
+it('accepts other private users for the demo while ignoring group messages',async()=>{
+ f.owner.mockResolvedValue(false);let r=response();await webhook(req(update,{'x-telegram-bot-api-secret-token':'s'.repeat(48)}),r as unknown as VercelResponse);expect(f.put).toHaveBeenCalled();f.put.mockClear();
  r=response();await webhook(req({...update,message:{...update.message,chat:{id:-123,type:'group'}}},{'x-telegram-bot-api-secret-token':'s'.repeat(48)}),r as unknown as VercelResponse);expect(f.put).not.toHaveBeenCalled();
 });
 it('returns a retryable response when QStash enqueueing fails after persistence',async()=>{f.enqueue.mockRejectedValueOnce(Error('queue down'));const r=response();await webhook(req(update,{'x-telegram-bot-api-secret-token':'s'.repeat(48)}),r as unknown as VercelResponse);expect(r.code).toBe(503);expect(f.put).toHaveBeenCalled();});
