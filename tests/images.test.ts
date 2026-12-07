@@ -1,6 +1,6 @@
 import {it,expect,vi,beforeEach} from 'vitest';
 const f=vi.hoisted(()=>({fetch:vi.fn()}));
-vi.mock('undici',()=>({fetch:f.fetch,EnvHttpProxyAgent:class{}}));
+vi.mock('undici',async original=>({...await original<typeof import('undici')>(),fetch:f.fetch,EnvHttpProxyAgent:class{}}));
 vi.mock('node:dns/promises',()=>({lookup:vi.fn(async()=>[{address:'1.1.1.1',family:4}])}));
 import {illustration,downloadPhoto,PhotoDownloadError} from '../src/web.js';
 const picture=(name:string)=>`https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${name}.jpg/1280px-${name}.jpg`;

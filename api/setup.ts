@@ -1,4 +1,4 @@
-import type {VercelRequest,VercelResponse} from '@vercel/node';
+import type {VercelRequest,VercelResponse} from '../src/vercel-http.js';
 import {config} from '../src/config.js';
 import {constantEqual} from '../src/http.js';
 import {Telegram,TelegramRejected,TelegramUnavailable} from '../src/telegram.js';

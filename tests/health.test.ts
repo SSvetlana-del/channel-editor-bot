@@ -1,5 +1,5 @@
 import {it,expect,vi,beforeEach} from 'vitest';
-import type {VercelRequest,VercelResponse} from '@vercel/node';
+import type {VercelRequest,VercelResponse} from '../src/vercel-http.js';
 import {ConfigurationError} from '../src/errors.js';
 const f=vi.hoisted(()=>({config:vi.fn()}));
 vi.mock('../src/config.js',()=>({config:f.config}));

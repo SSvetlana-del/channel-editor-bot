@@ -14,6 +14,14 @@ it('checks both the human administrator and the bot posting permission',async()=
 it.each([{status:'member'},{status:'administrator',can_post_messages:false}])('rejects insufficient channel access %j',async bot=>{
  f.fetch.mockResolvedValueOnce(ok({id:-1001234567,type:'channel',title:'Продукт'})).mockResolvedValueOnce(ok({id:77})).mockResolvedValueOnce(ok({status:'creator'})).mockResolvedValueOnce(ok(bot));await expect(new Telegram('123:fake').channel('@product_channel',1)).rejects.toThrow();
 });
+it.each([{status:'member'},{status:'administrator',can_post_messages:false},{status:'administrator'}])('refuses to lend bot posting rights to a human without posting permission %j',async author=>{
+ f.fetch.mockResolvedValueOnce(ok({id:-1001234567,type:'channel',title:'Канал'})).mockResolvedValueOnce(ok({id:77})).mockResolvedValueOnce(ok(author)).mockResolvedValueOnce(ok({status:'administrator',can_post_messages:true}));
+ await expect(new Telegram('123:fake').channel('@product_channel',1)).rejects.toThrow('правом публикации');
+});
+it('allows a channel administrator with explicit posting permission',async()=>{
+ f.fetch.mockResolvedValueOnce(ok({id:-1001234567,type:'channel',title:'Канал'})).mockResolvedValueOnce(ok({id:77})).mockResolvedValueOnce(ok({status:'administrator',can_post_messages:true})).mockResolvedValueOnce(ok({status:'administrator',can_post_messages:true}));
+ await expect(new Telegram('123:fake').channel('@product_channel',1)).resolves.toMatchObject({id:-1001234567});
+});
 it('sends the attribution in the actual channel photo caption',async()=>{
  f.fetch.mockResolvedValue(ok({message_id:9}));await new Telegram('123:fake').publish(-1001234567,'Пост',{value:'photo-file-id',credit:'Автор · CC BY 4.0\nhttps://commons.wikimedia.org/wiki/File:A.jpg'});
  expect(JSON.parse(f.fetch.mock.calls[0]![1].body)).toMatchObject({chat_id:-1001234567,photo:'photo-file-id',caption:expect.stringContaining('CC BY 4.0')});

@@ -1,5 +1,5 @@
 import {it,expect,vi,beforeEach,afterEach} from 'vitest';
-import type {VercelRequest,VercelResponse} from '@vercel/node';
+import type {VercelRequest,VercelResponse} from '../src/vercel-http.js';
 const f=vi.hoisted(()=>({owner:vi.fn(),put:vi.fn(),enqueue:vi.fn(),process:vi.fn(),callback:vi.fn(),verify:vi.fn(),configure:vi.fn(),config:vi.fn()}));
 vi.mock('../src/config.js',()=>({config:f.config}));
 vi.mock('../src/runtime.js',()=>({runtime:()=>({store:{owner:f.owner,putUpdate:f.put},queue:{enqueue:f.enqueue},bot:{process:f.process},telegram:{callback:f.callback}})}));
@@ -27,6 +27,11 @@ it('checks the exact signed raw QStash body and destination before executing wor
 });
 it('rejects missing or invalid QStash signatures and never runs the bot',async()=>{
  let r=response();await worker(req('{}'),r as unknown as VercelResponse);expect(r.code).toBe(401);f.verify.mockResolvedValue(false);r=response();await worker(req('{}',{'upstash-signature':'bad'}),r as unknown as VercelResponse);expect(r.code).toBe(401);expect(f.process).not.toHaveBeenCalled();
+});
+it('rejects an unsigned worker request before reading its body or loading secrets',async()=>{
+ f.config.mockImplementation(()=>{throw Error('must not load config');});
+ const r=response();await worker(req({unexpected:'parsed body'}),r as unknown as VercelResponse);
+ expect(r.code).toBe(401);expect(f.config).not.toHaveBeenCalled();expect(f.verify).not.toHaveBeenCalled();expect(f.process).not.toHaveBeenCalled();
 });
 it('protects webhook setup with the separate secret header',async()=>{
  let r=response();await setup(req(''),r as unknown as VercelResponse);expect(r.code).toBe(401);expect(f.configure).not.toHaveBeenCalled();r=response();await setup(req('',{'x-setup-secret':'s'.repeat(48)}),r as unknown as VercelResponse);expect(r.code).toBe(200);expect(r.body).toEqual({ok:true,username:'product_draft_editor_bot'});expect(JSON.stringify(r.body)).not.toContain('fake');

@@ -1,6 +1,6 @@
 import {it,expect,vi,beforeEach} from 'vitest';
 const f=vi.hoisted(()=>({fetch:vi.fn(),lookup:vi.fn()}));
-vi.mock('undici',()=>({fetch:f.fetch,EnvHttpProxyAgent:class{}}));
+vi.mock('undici',async original=>({...await original<typeof import('undici')>(),fetch:f.fetch,EnvHttpProxyAgent:class{}}));
 vi.mock('node:dns/promises',()=>({lookup:f.lookup}));
 import {readArticleRecord} from '../src/web.js';
 const article='<html><head><title>OpenAI Codex</title><meta property="article:published_time" content="2026-10-12"></head><body><article>Подробная инструкция OpenAI Codex: как описать структуру сайта, подготовить материалы, проверить результат и разместить проект.</article></body></html>';

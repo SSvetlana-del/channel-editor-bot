@@ -50,8 +50,8 @@ export class Telegram implements TelegramPort {
   const chat=await this.call<{id:number;type:string;title:string;username?:string}>('getChat',{chat_id:target});
   if(chat.type!=='channel')throw new Error('Подключить можно Telegram-канал.');
   const me=await this.call<{id:number}>('getMe',{});
-  const [author,bot]=await Promise.all([this.call<{status:string}>('getChatMember',{chat_id:chat.id,user_id:owner}),this.call<{status:string;can_post_messages?:boolean}>('getChatMember',{chat_id:chat.id,user_id:me.id})]);
-  if(!['creator','administrator'].includes(author.status))throw new Error('Подключить канал может его владелец или администратор.');
+  const [author,bot]=await Promise.all([this.call<{status:string;can_post_messages?:boolean}>('getChatMember',{chat_id:chat.id,user_id:owner}),this.call<{status:string;can_post_messages?:boolean}>('getChatMember',{chat_id:chat.id,user_id:me.id})]);
+  if(author.status!=='creator'&&!(author.status==='administrator'&&author.can_post_messages===true))throw new Error('Подключить канал может его владелец или администратор с правом публикации сообщений.');
   if(bot.status!=='administrator'||!bot.can_post_messages)throw new Error('Добавьте бота администратором канала с правом публикации сообщений.');
   return {id:chat.id,title:chat.title,username:chat.username};
  }

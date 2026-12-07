@@ -1,5 +1,6 @@
-import {lookup} from 'node:dns/promises';
 import {fetch,EnvHttpProxyAgent} from 'undici';
+import {publicURL,publicDispatcher} from './public-network.js';
+export {publicURL,isPrivate} from './public-network.js';
 import {imageIdentity} from './image-request.js';
 import {load} from 'cheerio';
 import type {Photo,SourceItem} from './types.js';
@@ -15,7 +16,7 @@ export async function downloadPhoto(raw:string,timeoutMs=10000):Promise<PhotoFil
   const signal=AbortSignal.timeout(timeoutMs);let current=raw;
   for(let n=0;n<4;n++){
    const url=await publicURL(current);if(!IMAGE_HOSTS.has(url.hostname))throw new PhotoDownloadError();
-   const r=await fetch(url,{redirect:'manual',signal,dispatcher,headers:{'User-Agent':USER_AGENT}});
+   const r=await fetch(url,{redirect:'manual',signal,dispatcher:publicDispatcher,headers:{'User-Agent':USER_AGENT}});
    if([301,302,303,307,308].includes(r.status)){const next=r.headers.get('location');await r.body?.cancel();if(!next)throw new PhotoDownloadError();current=new URL(next,url).href;continue;}
    const type=(r.headers.get('content-type')??'').split(';')[0]!;
    if(!r.ok||!r.body||!['image/jpeg','image/png'].includes(type)||Number(r.headers.get('content-length')??0)>8000000){await r.body?.cancel();throw new PhotoDownloadError();}
@@ -29,15 +30,10 @@ export async function downloadPhoto(raw:string,timeoutMs=10000):Promise<PhotoFil
  }catch{throw new PhotoDownloadError();}
  throw new PhotoDownloadError();
 }
-export function isPrivate(address:string){
- if(address.includes(':'))return /^::|^f[cd]|^fe[89ab]/i.test(address);
- const [a,b]=address.split('.').map(Number);return a===0||a===10||a===127||a===169&&b===254||a===172&&b!>=16&&b!<=31||a===192&&b===168||a===100&&b!>=64&&b!<=127||a!>=224;
-}
-export async function publicURL(raw:string){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443')throw Error('Unsupported URL');const host=u.hostname.replace(/^\[|\]$/g,'');if(host==='localhost'||host.endsWith('.local'))throw Error('Private URL');const ips=await lookup(host,{all:true});if(!ips.length||ips.some(i=>isPrivate(i.address)))throw Error('Private URL');return u;}
 export async function readArticleRecord(url:string){
  const signal=AbortSignal.timeout(10000);let current=url;
  for(let n=0;n<4;n++){
-  const checked=await publicURL(current);const r=await fetch(checked,{redirect:'manual',signal,dispatcher,headers:{'User-Agent':'ProductDraftEditor/1.0'}});
+  const checked=await publicURL(current);const r=await fetch(checked,{redirect:'manual',signal,dispatcher:publicDispatcher,headers:{'User-Agent':'ProductDraftEditor/1.0'}});
   if([301,302,303,307,308].includes(r.status)){const next=r.headers.get('location');await r.body?.cancel();if(!next)throw Error('Invalid redirect');current=new URL(next,checked).href;continue;}
   if(!r.ok){await r.body?.cancel();throw Error('HTTP_'+r.status);}
   if(!r.body||!/^text\/(?:html|plain)/i.test(r.headers.get('content-type')??'')){await r.body?.cancel();throw Error('CONTENT_TYPE');}
